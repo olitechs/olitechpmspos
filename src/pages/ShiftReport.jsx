@@ -35,6 +35,7 @@ export default function ShiftReport() {
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
   const [shifts, setShifts] = useState([]);
+  const [shiftsMeta, setShiftsMeta] = useState({ truncated: false, cap: 500 });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [selectedShift, setSelectedShift] = useState(null);
@@ -53,8 +54,9 @@ export default function ShiftReport() {
     setLoading(true);
     setLoadError('');
     try {
-      const rows = await shiftService.listShifts(propertyId, { from: from || null, to: to || null, status });
-      setShifts(Array.isArray(rows) ? rows : []);
+      const page = await shiftService.listShiftsWithMeta(propertyId, { from: from || null, to: to || null, status });
+      setShifts(page.rows);
+      setShiftsMeta({ truncated: page.truncated, cap: page.cap });
     } catch (error) {
       setLoadError(error.message || 'Could not load shift history.');
     } finally {
@@ -194,6 +196,7 @@ export default function ShiftReport() {
       </section>
 
       {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--danger)] bg-[var(--danger-soft)] p-3 text-sm font-semibold text-[var(--danger-text)]"><span>{loadError}</span><button type="button" onClick={loadShifts} className="underline">Retry</button></div>}
+      {shiftsMeta.truncated && <div role="status" className="mb-4 rounded-xl border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm font-semibold text-[var(--warning-text)]">Only the first {shiftsMeta.cap} matching shifts are shown. Narrow the date range to include older shifts; the totals above cover the displayed rows only.</div>}
 
       <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
@@ -227,6 +230,7 @@ export default function ShiftReport() {
                     </div>
                     {reportLoading && <div role="status" className="py-6 text-sm text-[var(--text-muted)]">Loading receipt and reconciliation details…</div>}
                     {reportError && <div role="alert" className="mt-3 rounded-lg bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger-text)]">{reportError}<button type="button" onClick={() => openReport(shift)} className="ml-2 font-bold underline">Retry</button></div>}
+                    {selectedReport?.detailTruncated && <div role="status" className="mt-3 rounded-lg border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-xs font-semibold text-[var(--warning-text)]">Detailed receipts are truncated to the first {selectedReport.truncationCap} rows. Server reconciliation still supplies expected cash and variance; narrow the shift record before relying on the detail rows.</div>}
                     {selectedReport && <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       {[
                         ['Gross sales', selectedReport.grossSales], ['Refunds', selectedReport.refundsTotal], ['Voided value', selectedReport.voidedValue], ['Net sales', selectedReport.totalSales],
