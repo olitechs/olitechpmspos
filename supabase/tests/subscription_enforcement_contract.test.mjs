@@ -111,6 +111,19 @@ test('lockout renders across protected and public routes while pending stays on 
   }
 });
 
+test('direct advanced routes reuse workspace entitlements and keep channels on store', () => {
+  assert.match(appRoutes, /import \{ getDefaultApp, normalizeAppRole, MAIN_NAV, getSubscriptionEntitlement \}/);
+  assert.match(appRoutes, /import RouteGuard from "@\/components\/auth\/RouteGuard";/);
+  assert.match(appRoutes, /import PaywallGuard from "@\/components\/auth\/PaywallGuard";/);
+  assert.match(appRoutes, /function WorkspaceRouteGuard\(\{ module, pathModules = \[\], children \}\)/);
+  assert.match(appRoutes, /const matched = pathModules\.find\(\(\[prefix\]\) => pathname === prefix \|\| pathname\.startsWith\(prefix \+ '\/'\)\)/);
+  assert.match(appRoutes, /const entitlement = getSubscriptionEntitlement\(matched \? matched\[1\] : module\)/);
+  assert.match(appRoutes, /<RouteGuard module=\{entitlement\}><PaywallGuard module=\{entitlement\}>\{children\}<\/PaywallGuard><\/RouteGuard>/);
+  assert.match(appRoutes, /<WorkspaceRouteGuard module="backoffice"><BackOfficeLayout\/><\/WorkspaceRouteGuard>/);
+  assert.match(appRoutes, /<WorkspaceRouteGuard module="frontoffice" pathModules=\{\[\["\/frontoffice\/channels","store"\]\]\}><FrontOfficeLayout\/><\/WorkspaceRouteGuard>/);
+  assert.match(appRoutes, /<WorkspaceRouteGuard module="store"><StoresLayout\/><\/WorkspaceRouteGuard>/);
+});
+
 test('the lockout screen shows computed/stored status and the renewal request form', () => {
   assert.match(suspendedScreen, /to="\/backoffice\/settings\/billing"/);
   assert.match(suspendedScreen, /SUBSCRIPTION_SUPPORT_EMAILS\.join\(' and '\)/);
