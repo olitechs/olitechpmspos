@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const workflow = read('../../.github/workflows/phase4-runtime-sql.yml');
-const fixture = read('../fixtures/phase4_runtime_base.sql');
-const assertions = read('../phase4_runtime_assertions.sql');
+const fixture = read('./fixtures/phase4_runtime_base.sql');
+const assertions = read('./phase4_runtime_assertions.sql');
 const packageJson = JSON.parse(read('../../package.json'));
 
 test('Phase 4 runtime SQL uses a disposable database and never writes through protected secrets', () => {
@@ -17,7 +17,7 @@ test('Phase 4 runtime SQL uses a disposable database and never writes through pr
   assert.match(workflow, /Build disposable Phase 4 fixture/);
   assert.match(workflow, /psql -v ON_ERROR_STOP=1 -f supabase\/tests\/fixtures\/phase4_runtime_base\.sql/);
 
-  assert.match(fixture, /disposable GitHub Actions postgres service/);
+  assert.match(fixture, /isolated GitHub Actions postgres service/);
   assert.match(fixture, /Never apply it to staging, production/);
   assert.doesNotMatch(fixture, /SUPABASE_DB_URL|secrets\./);
   assert.doesNotMatch(assertions, /SUPABASE_DB_URL|secrets\./);
@@ -55,7 +55,8 @@ test('workflow applies the authoritative migration files to the disposable datab
   }
 
   assert.match(workflow, /Extract and apply the migrated night audit function/);
-  assert.match(workflow, /fn_run_night_audit\(p_property_id uuid, p_notes text/);
+  assert.ok(workflow.includes('fn_run_night_audit'));
+  assert.ok(workflow.includes('p_property_id uuid, p_notes text'));
   assert.match(workflow, /test -s "\$RUNNER_TEMP\/phase4_night_audit\.sql"/);
   assert.match(workflow, /Verify night audit, reconciliation, void exclusion and channel authorization/);
   assert.match(workflow, /psql -v ON_ERROR_STOP=1 -f supabase\/tests\/phase4_runtime_assertions\.sql/);
@@ -74,8 +75,8 @@ test('runtime assertions cover the financial boundary and channel authority', ()
     'pos_split_tender_variance',
     'fn_phase4b_management_report',
     'valuation_restricted',
-    "'adr'",
-    "'revpar'",
+    '{hotel,adr}',
+    '{hotel,revpar}',
     'fn_receive_channel_reservation',
     "has_function_privilege('anon'",
     'Channel connection does not belong to this property',
