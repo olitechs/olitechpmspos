@@ -727,7 +727,12 @@ export function buildShiftReportDefinition(report, { propertyName, generatedBy }
         { category: 'All Items', quantity: money(report?.itemsSold), gross_sales: money(report?.grossSales) },
       ] },
     ],
-    notes: ['Split tender exceptions are shown by receipt. Only recorded allocation amounts appear in confirmed payment-method totals; missing or unallocated amounts are not assigned to a tender.', 'The document includes internal shift financial and transaction information. Apply existing Shift Reports access restrictions. Thermal Re-print and Print & Close Shift are not affected.'],
+    notes: [
+      'Split tender exceptions are shown by receipt. Only recorded allocation amounts appear in confirmed payment-method totals; missing or unallocated amounts are not assigned to a tender.',
+      ...truncationNotes({ truncated: report?.detailTruncated, cap: report?.truncationCap }),
+      ...(report?.authorityNote ? [report.authorityNote] : []),
+      'The document includes internal shift financial and transaction information. Apply existing Shift Reports access restrictions. Thermal Re-print and Print & Close Shift are not affected.',
+    ],
   });
 }
 
