@@ -143,21 +143,21 @@ jobs:
             exit 1
           fi
           result="$(psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 <<'SQL'
-select bool_and(ok)
-from (
-  select to_regprocedure('public.fn_run_night_audit(uuid,text)') is not null as ok
-  union all select to_regprocedure('public.fn_phase4b_management_report(uuid,date,date)') is not null
-  union all select to_regprocedure('public.fn_phase4b_reconciliation_report(uuid,date,date)') is not null
-  union all select to_regprocedure('public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)') is not null
-  union all select not has_function_privilege(
-    'anon', 'public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)', 'EXECUTE'
-  )
-  union all select has_function_privilege(
-    'service_role', 'public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)', 'EXECUTE'
-  )
-) checks;
-SQL
-)"
+          select bool_and(ok)
+          from (
+            select to_regprocedure('public.fn_run_night_audit(uuid,text)') is not null as ok
+            union all select to_regprocedure('public.fn_phase4b_management_report(uuid,date,date)') is not null
+            union all select to_regprocedure('public.fn_phase4b_reconciliation_report(uuid,date,date)') is not null
+            union all select to_regprocedure('public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)') is not null
+            union all select not has_function_privilege(
+              'anon', 'public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)', 'EXECUTE'
+            )
+            union all select has_function_privilege(
+              'service_role', 'public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)', 'EXECUTE'
+            )
+          ) checks;
+          SQL
+          )"
           if [ "$result" != 't' ]; then
             echo "::error::Protected staging catalog is missing a Phase 4 authority signature or grant."
             exit 1
