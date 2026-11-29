@@ -47,7 +47,7 @@ export default function TopAppNav({ workspace = 'backoffice' }) {
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-2 shadow-[var(--shadow)]">
-      <nav className="flex h-full min-w-0 items-stretch gap-1 overflow-x-auto" aria-label="Workspaces">
+      <nav className="flex h-full min-w-0 flex-1 items-stretch gap-1" aria-label="Workspaces">
         {workspaces.map((a) => {
           const I = a.icon;
           const isCurrent = window.location.pathname === a.path
@@ -57,10 +57,10 @@ export default function TopAppNav({ workspace = 'backoffice' }) {
               aria-label={`Open ${a.label} in a new tab`}
               title={`Open ${a.label} in a new tab`}
               className={[
-                'flex min-w-[142px] shrink-0 items-center justify-center gap-2 rounded-md px-5 text-[13px] font-semibold transition-colors',
+                'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 text-[11px] font-semibold transition-colors sm:min-w-[142px] sm:flex-none sm:gap-2 sm:px-5 sm:text-[13px]',
                 isCurrent ? 'bg-[var(--bg)] text-[var(--text)] shadow-[inset_0_-3px_0_var(--brand-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text)]',
               ].join(' ')}>
-              <I size={17}/><span>{a.label}</span><ExternalLink size={13} className="text-[var(--text-muted)]" aria-hidden="true"/>
+              <I size={17} className="hidden shrink-0 sm:block"/><span className="min-w-0 truncate">{a.label}</span><ExternalLink size={13} className="hidden shrink-0 text-[var(--text-muted)] sm:block" aria-hidden="true"/>
             </button>
           );
         })}

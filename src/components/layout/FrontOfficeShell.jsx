@@ -74,12 +74,17 @@ export default function FrontOfficeShell() {
 
   const title = useMemo(() => {
     const match = ITEMS.flatMap(item => [item, ...(item.children || []).map(([label,path]) => ({label,path}))]).find(item => item.path === location.pathname);
-    return match?.label || 'Front Office';
+    return match?.label || 'Dashboard';
   }, [location.pathname]);
   const propertyName = user?.property?.name || user?.property?.business_name || 'OliTechs';
   const email = user?.email || getSessionStaff()?.email || user?.name || 'Account';
 
-  const sidebar = <aside className={['flex h-full min-h-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] text-[var(--text)] transition-[width] duration-150', collapsed ? 'w-[68px]' : 'w-[220px]'].join(' ')}>
+  const sidebar = <aside className={[
+    'fixed inset-y-0 left-0 z-[var(--z-overlay)] flex h-full min-h-0 w-[min(86vw,300px)] flex-col border-r border-[var(--border)] bg-[var(--sidebar)] text-[var(--text)] transition-[width,transform] duration-150',
+    'min-[1100px]:static min-[1100px]:z-auto min-[1100px]:shrink-0 min-[1100px]:translate-x-0',
+    drawer ? 'translate-x-0' : '-translate-x-full',
+    collapsed ? 'min-[1100px]:w-[68px]' : 'min-[1100px]:w-[220px]',
+  ].join(' ')}>
     <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3">
       <div className="flex min-w-0 items-center gap-2"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--brand-dark)] text-sm font-black text-[var(--white)]">O</div>{!collapsed && <div className="min-w-0"><div className="truncate text-sm font-bold tracking-wide">OliTechs</div><div className="text-[10px] text-[var(--text-muted)]">Front Office / PMS</div></div>}</div>
       <button type="button" onClick={() => setCollapsed(v => !v)} className="hidden rounded-md p-1.5 hover:bg-[var(--surface)] lg:inline-flex" title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}><ChevronRight size={16} className={collapsed ? '' : 'rotate-180'}/></button>
@@ -102,13 +107,13 @@ export default function FrontOfficeShell() {
   </aside>;
 
   return <div className="app-frame flex h-[100dvh] min-h-0 w-full max-w-full overflow-hidden bg-[var(--canvas)] text-[var(--text)]">
-    <div className="hidden shrink-0 min-[1100px]:block">{sidebar}</div>
-    {drawer && <div className="fixed inset-0 z-[var(--z-overlay)] min-[1100px]:hidden"><button aria-label="Close navigation" onClick={() => setDrawer(false)} className="absolute inset-0 bg-[var(--overlay-scrim)]"/><div className="relative h-full w-[min(86vw,300px)]">{sidebar}</div></div>}
+    {drawer && <button type="button" aria-label="Close navigation" onClick={() => setDrawer(false)} className="fixed inset-0 z-[var(--z-dropdown)] bg-[var(--overlay-scrim)] min-[1100px]:hidden"/>}
+    {sidebar}
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <TopAppNav workspace="frontoffice" />
       <header className="flex min-h-[60px] shrink-0 flex-wrap items-center gap-2 bg-[var(--brand-primary)] px-3 py-2 text-[var(--white)] sm:px-4">
         <button type="button" onClick={() => { if (window.matchMedia('(min-width: 1100px)').matches) setCollapsed(v => !v); else setDrawer(true); }} aria-label="Toggle navigation" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-soft-white/60 hover:bg-surface/10"><Menu size={19}/></button>
-        <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{title}</div><div className="truncate text-[10px] text-soft-white">Front Office <span className="px-1">/</span> {title}</div></div>
+        <div className="min-w-0 flex-1"><div className="truncate text-[10px] font-bold uppercase tracking-[0.14em] text-soft-white">Front Office</div><div className="truncate text-sm font-semibold">{title}</div></div>
         <div className="flex shrink-0 items-center gap-1.5">
           <span className="hidden max-w-[170px] truncate rounded-md border border-soft-white/30 px-2 py-2 text-xs sm:inline-flex" title={propertyName}>{propertyName}</span>
           {!isPlanner && <button type="button" onClick={() => setNoticeOpen(v=>!v)} aria-label="Notifications" className="relative flex h-10 w-10 items-center justify-center rounded-md hover:bg-surface/10"><Bell size={18}/></button>}
