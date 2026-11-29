@@ -1,7 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Users, ReceiptText, Printer, ChevronLeft, ChevronRight } from 'lucide-react';
-import { SAND, NAVY, MUTED, BORDER, SURFACE, TEAL, TEAL_DARK } from '@/data/themePalette';
+import { SAND, NAVY, MUTED, BORDER, SURFACE, TEAL_DARK } from '@/data/themePalette';
 import StaffAdmin from '@/components/admin/StaffAdmin';
 import SubscriptionPanel from '@/components/admin/SubscriptionPanel';
 import SettingsPrinters from '@/pages/SettingsPrinters';
