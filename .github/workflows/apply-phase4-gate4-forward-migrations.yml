@@ -98,18 +98,18 @@ jobs:
             fn_laundry_3 text;
             fn_laundry_4 text;
             fn_night_audit text;
-            v_anon_management text;
-            v_auth_management text;
-            v_service_management text;
-            v_anon_reconciliation text;
-            v_auth_reconciliation text;
-            v_service_reconciliation text;
-            v_anon_laundry text;
-            v_auth_laundry text;
-            v_service_laundry text;
-            v_anon_night text;
-            v_auth_night text;
-            v_service_night text;
+            v_anon_management boolean;
+            v_auth_management boolean;
+            v_service_management boolean;
+            v_anon_reconciliation boolean;
+            v_auth_reconciliation boolean;
+            v_service_reconciliation boolean;
+            v_anon_laundry boolean;
+            v_auth_laundry boolean;
+            v_service_laundry boolean;
+            v_anon_night boolean;
+            v_auth_night boolean;
+            v_service_night boolean;
             v_keys text;
             v_key text;
             v_fail boolean := false;
@@ -179,105 +179,33 @@ jobs:
              where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
              limit 1;
 
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_anon_management
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
-               and r.rolname = 'anon';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_auth_management
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
-               and r.rolname = 'authenticated';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_service_management
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
-               and r.rolname = 'service_role';
+            select has_function_privilege('anon', 'public.fn_phase4b_management_report(uuid, date, date)', 'EXECUTE')
+              into v_anon_management;
+            select has_function_privilege('authenticated', 'public.fn_phase4b_management_report(uuid, date, date)', 'EXECUTE')
+              into v_auth_management;
+            select has_function_privilege('service_role', 'public.fn_phase4b_management_report(uuid, date, date)', 'EXECUTE')
+              into v_service_management;
 
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_anon_reconciliation
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
-               and r.rolname = 'anon';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_auth_reconciliation
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
-               and r.rolname = 'authenticated';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_service_reconciliation
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
-               and r.rolname = 'service_role';
+            select has_function_privilege('anon', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
+              into v_anon_reconciliation;
+            select has_function_privilege('authenticated', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
+              into v_auth_reconciliation;
+            select has_function_privilege('service_role', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
+              into v_service_reconciliation;
 
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_anon_laundry
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and r.rolname = 'anon';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_auth_laundry
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and r.rolname = 'authenticated';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_service_laundry
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and r.rolname = 'service_role';
+            select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+              into v_anon_laundry;
+            select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+              into v_auth_laundry;
+            select has_function_privilege('service_role', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+              into v_service_laundry;
 
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_anon_night
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
-               and r.rolname = 'anon';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_auth_night
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
-               and r.rolname = 'authenticated';
-            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
-              into v_service_night
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
-              left join pg_roles r on r.oid = a.grantee
-             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
-               and r.rolname = 'service_role';
+            select has_function_privilege('anon', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
+              into v_anon_night;
+            select has_function_privilege('authenticated', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
+              into v_auth_night;
+            select has_function_privilege('service_role', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
+              into v_service_night;
 
             select pg_get_functiondef(p.oid)
               into v_keys
@@ -321,16 +249,16 @@ jobs:
             if fn_night_audit is distinct from 'p_property_id uuid, p_notes text' then
               raise exception 'Expected fn_run_night_audit(uuid,text) signature is absent.';
             end if;
-            if v_anon_management <> '' or v_auth_management = '' or v_service_management = '' then
+            if v_anon_management or not v_auth_management or not v_service_management then
               raise exception 'Phase 4B management report execution grants changed unexpectedly.';
             end if;
-            if v_anon_reconciliation <> '' or v_auth_reconciliation = '' or v_service_reconciliation = '' then
+            if v_anon_reconciliation or not v_auth_reconciliation or not v_service_reconciliation then
               raise exception 'Phase 4B reconciliation report execution grants changed unexpectedly.';
             end if;
-            if v_anon_laundry <> '' or v_auth_laundry = '' or v_service_laundry = '' then
+            if v_anon_laundry or not v_auth_laundry or not v_service_laundry then
               raise exception 'Laundry folio RPC execution grants changed unexpectedly.';
             end if;
-            if v_anon_night <> '' or v_auth_night = '' or v_service_night = '' then
+            if v_anon_night or not v_auth_night or not v_service_night then
               raise exception 'Night audit RPC execution grants changed unexpectedly.';
             end if;
             if v_keys is null then
@@ -399,8 +327,22 @@ jobs:
             fn_night_audit text;
             v_body text;
             v_admin_body text;
-            v_grants text;
-            v_bad text;
+            v_ledger_count integer;
+            v_anon_management boolean;
+            v_auth_management boolean;
+            v_service_management boolean;
+            v_anon_reconciliation boolean;
+            v_auth_reconciliation boolean;
+            v_service_reconciliation boolean;
+            v_anon_laundry_3 boolean;
+            v_auth_laundry_3 boolean;
+            v_service_laundry_3 boolean;
+            v_anon_laundry_4 boolean;
+            v_auth_laundry_4 boolean;
+            v_service_laundry_4 boolean;
+            v_anon_night boolean;
+            v_auth_night boolean;
+            v_service_night boolean;
           begin
             select pg_get_function_identity_arguments(p.oid)
               into fn_management
@@ -467,32 +409,73 @@ jobs:
               raise exception 'Night audit function did not converge to zero-tolerance reconciliation authority.';
             end if;
 
-            select coalesce(string_agg(rolname || ':' || proname || ':' || privilege_type, ',' order by rolname, proname), '')
-              into v_grants
-              from (
-                select r.rolname, p.proname, a.privilege_type
-                  from pg_proc p
-                  join pg_namespace n on n.oid = p.pronamespace
-                  left join pg_proc_acl a on a.objid = p.oid
-                  left join pg_roles r on r.oid = a.grantee
-                 where n.nspname = 'public'
-                   and p.proname in ('fn_phase4b_management_report','fn_phase4b_reconciliation_report','fn_create_laundry_order_with_folio','fn_run_night_audit')
-                   and r.rolname in ('anon','authenticated','service_role')
-                   and a.privilege_type = 'EXECUTE'
-              ) g;
-            select coalesce(string_agg(s, ','), '')
-              into v_bad
-              from unnest(string_to_array(v_grants, ',')) s
-             where s in ('anon:fn_phase4b_management_report:EXECUTE',
-                         'anon:fn_phase4b_reconciliation_report:EXECUTE',
-                         'anon:fn_create_laundry_order_with_folio:EXECUTE',
-                         'anon:fn_run_night_audit:EXECUTE');
-            if v_bad <> '' then
-              raise exception 'Unexpected anon EXECUTE grants after apply: %', v_bad;
+            select count(*)
+              into v_ledger_count
+              from supabase_migrations.schema_migrations
+             where version in ('20261129100000', '20261129110000', '20261129120000');
+            if v_ledger_count <> 3 then
+              raise exception 'Migration ledger repair is incomplete: expected 3 applied versions, found %.', v_ledger_count;
+            end if;
+
+            select has_function_privilege('anon', 'public.fn_phase4b_management_report(uuid, date, date)', 'EXECUTE')
+              into v_anon_management;
+            select has_function_privilege('authenticated', 'public.fn_phase4b_management_report(uuid, date, date)', 'EXECUTE')
+              into v_auth_management;
+            select has_function_privilege('service_role', 'public.fn_phase4b_management_report(uuid, date, date)', 'EXECUTE')
+              into v_service_management;
+
+            select has_function_privilege('anon', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
+              into v_anon_reconciliation;
+            select has_function_privilege('authenticated', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
+              into v_auth_reconciliation;
+            select has_function_privilege('service_role', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
+              into v_service_reconciliation;
+
+            select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+              into v_anon_laundry_3;
+            select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+              into v_auth_laundry_3;
+            select has_function_privilege('service_role', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+              into v_service_laundry_3;
+
+            select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
+              into v_anon_laundry_4;
+            select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
+              into v_auth_laundry_4;
+            select has_function_privilege('service_role', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
+              into v_service_laundry_4;
+
+            select has_function_privilege('anon', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
+              into v_anon_night;
+            select has_function_privilege('authenticated', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
+              into v_auth_night;
+            select has_function_privilege('service_role', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
+              into v_service_night;
+
+            if v_anon_management or not v_auth_management or not v_service_management then
+              raise exception 'Unexpected management report EXECUTE grants after apply.';
+            end if;
+            if v_anon_reconciliation or not v_auth_reconciliation or not v_service_reconciliation then
+              raise exception 'Unexpected reconciliation report EXECUTE grants after apply.';
+            end if;
+            if v_anon_laundry_3 or not v_auth_laundry_3 or not v_service_laundry_3 then
+              raise exception 'Unexpected 3-argument laundry RPC EXECUTE grants after apply.';
+            end if;
+            if v_anon_laundry_4 or not v_auth_laundry_4 or not v_service_laundry_4 then
+              raise exception 'Unexpected 4-argument laundry RPC EXECUTE grants after apply.';
+            end if;
+            if v_anon_night or not v_auth_night or not v_service_night then
+              raise exception 'Unexpected night audit EXECUTE grants after apply.';
             end if;
 
             raise notice 'phase4-gate4-verify: PASS';
-            raise notice 'phase4-gate4-verify-grants: %', v_grants;
+            raise notice 'phase4-gate4-verify-ledger: %', v_ledger_count;
+            raise notice 'phase4-gate4-verify-execute: management(%,%,%) reconciliation(%,%,%) laundry3(%,%,%) laundry4(%,%,%) night(%,%,%)',
+              v_anon_management, v_auth_management, v_service_management,
+              v_anon_reconciliation, v_auth_reconciliation, v_service_reconciliation,
+              v_anon_laundry_3, v_auth_laundry_3, v_service_laundry_3,
+              v_anon_laundry_4, v_auth_laundry_4, v_service_laundry_4,
+              v_anon_night, v_auth_night, v_service_night;
           end
           $do$;
           SQL
