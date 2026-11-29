@@ -1,6 +1,13 @@
 import { supabase } from '@/lib/supabaseClient';
 import { buildShiftSalesSummary } from '@/services/shiftReportCore';
 
+const SHIFT_QUERY_CAP = 500;
+
+const cappedRows = (rows) => {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  return { rows: safeRows, truncated: safeRows.length >= SHIFT_QUERY_CAP, cap: SHIFT_QUERY_CAP };
+};
+
 const propertyDate = (value) => {
   if (!value) return null;
   return new Intl.DateTimeFormat('en-CA', {
@@ -99,8 +106,10 @@ export const shiftService = {
       .select('*')
       .eq('property_id', propertyId)
       .eq('shift_id', shiftId)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(SHIFT_QUERY_CAP);
     if (rowsError) throw new Error(rowsError.message);
+    const receiptsTruncated = cappedRows(rows).truncated;
 
     const postedRows = (rows || []).filter((receipt) => receipt.status === 'posted');
     const voidedRows = (rows || []).filter((receipt) => receipt.status === 'voided');
@@ -109,29 +118,37 @@ export const shiftService = {
       .map((receipt) => receipt.id);
 
     let allocations = [];
+    let allocationsTruncated = false;
     if (splitIds.length) {
       const { data, error: allocationError } = await supabase
         .from('pos_receipt_payments')
         .select('receipt_id,payment_method,amount')
         .eq('property_id', propertyId)
-        .in('receipt_id', splitIds);
+        .in('receipt_id', splitIds)
+        .limit(SHIFT_QUERY_CAP);
       if (allocationError) throw new Error(allocationError.message);
-      allocations = data || [];
+      const page = cappedRows(data);
+      allocations = page.rows;
+      allocationsTruncated = page.truncated;
     }
 
     // Split tender exceptions are returned as manager-visible diagnostics by the report core.
     // Unallocated portions are never added to confirmed tender totals.
 
     let refunds = [];
+    let refundsTruncated = false;
     const postedIds = postedRows.map((receipt) => receipt.id);
     if (postedIds.length) {
       const { data, error: refundError } = await supabase
         .from('cashier_refunds')
         .select('receipt_id,amount,settlement_method,method')
         .eq('property_id', propertyId)
-        .in('receipt_id', postedIds);
+        .in('receipt_id', postedIds)
+        .limit(SHIFT_QUERY_CAP);
       if (refundError) throw new Error(refundError.message);
-      refunds = data || [];
+      const page = cappedRows(data);
+      refunds = page.rows;
+      refundsTruncated = page.truncated;
     }
 
     const summary = buildShiftSalesSummary(postedRows, allocations, refunds, voidedRows);
@@ -155,6 +172,11 @@ export const shiftService = {
       ]));
     }
 
+    const truncatedSources = [
+      ...(receiptsTruncated ? ['receipts'] : []),
+      ...(allocationsTruncated ? ['split allocations'] : []),
+      ...(refundsTruncated ? ['refunds'] : []),
+    ];
     return {
       shift,
       openedBy: staffNames[shift.opened_by] || '',
@@ -168,10 +190,13 @@ export const shiftService = {
       expectedCash: Number(cashierSummary?.expected_cash ?? 0),
       countedCash: shift.counted_cash,
       variance: shift.cash_variance,
+      detailTruncated: truncatedSources.length > 0,
+      truncationCap: SHIFT_QUERY_CAP,
+      truncatedSources,
     };
   },
 
-  async listShifts(propertyId, filters = null) {
+  async listShiftsWithMeta(propertyId, filters = null) {
     let query = supabase
       .from('cashier_shifts')
       .select('*')
@@ -193,23 +218,30 @@ export const shiftService = {
       if (filters.status && filters.status !== 'all') query = query.eq('status', filters.status);
     }
 
-    const { data, error } = await query.limit(500);
+    const { data, error } = await query.limit(SHIFT_QUERY_CAP);
     if (error) throw new Error(error.message);
-    return (data || []).map(normalizeCashierShift);
+    const page = cappedRows(data);
+    return { ...page, rows: page.rows.map(normalizeCashierShift) };
   },
 
-  async getShiftReceipts(propertyId, shiftId) {
-    if (!propertyId || !shiftId) return [];
+  async listShifts(propertyId, filters = null) {
+    const { rows } = await this.listShiftsWithMeta(propertyId, filters);
+    return rows;
+  },
+
+  async getShiftReceiptsWithMeta(propertyId, shiftId) {
+    if (!propertyId || !shiftId) return { rows: [], truncated: false, cap: SHIFT_QUERY_CAP, truncatedSources: [] };
     const { data: receipts, error: receiptError } = await supabase
       .from('pos_receipts')
       .select('*')
       .eq('property_id', propertyId)
       .eq('shift_id', shiftId)
       .order('created_at', { ascending: false })
-      .limit(500);
+      .limit(SHIFT_QUERY_CAP);
     if (receiptError) throw new Error(receiptError.message);
-    const rows = receipts || [];
-    if (!rows.length) return [];
+    const receiptPage = cappedRows(receipts);
+    const rows = receiptPage.rows;
+    if (!rows.length) return { ...receiptPage, truncatedSources: [] };
 
     const receiptIds = rows.map((receipt) => receipt.id);
     const [refundResult, adjustmentResult] = await Promise.all([
@@ -218,7 +250,8 @@ export const shiftService = {
         .select('*')
         .eq('property_id', propertyId)
         .in('receipt_id', receiptIds)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false })
+        .limit(SHIFT_QUERY_CAP),
       supabase
         .from('cashier_adjustments')
         .select('id,target_id,amount,refund_method,reason,status,created_at')
@@ -227,13 +260,16 @@ export const shiftService = {
         .eq('adjustment_type', 'refund')
         .eq('status', 'pending')
         .in('target_id', receiptIds)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false })
+        .limit(SHIFT_QUERY_CAP),
     ]);
     if (refundResult.error) throw new Error(refundResult.error.message);
     if (adjustmentResult.error) throw new Error(adjustmentResult.error.message);
 
-    const refundRows = refundResult.data || [];
-    const pendingRows = adjustmentResult.data || [];
+    const refundPage = cappedRows(refundResult.data);
+    const pendingPage = cappedRows(adjustmentResult.data);
+    const refundRows = refundPage.rows;
+    const pendingRows = pendingPage.rows;
     const pendingByReceipt = new Map();
     for (const pending of pendingRows) {
       const key = String(pending.target_id);
@@ -250,20 +286,34 @@ export const shiftService = {
       refundsByReceipt.set(key, list);
     }
 
-    return rows.map((receipt) => {
-      const refunds = refundsByReceipt.get(String(receipt.id)) || [];
-      const refundedTotal = refunds.reduce((sum, refund) => sum + Number(refund.amount || 0), 0);
-      const pendingRefunds = pendingByReceipt.get(String(receipt.id)) || [];
-      const pendingRefundTotal = pendingRefunds.reduce((sum, adjustment) => sum + Number(adjustment.amount || 0), 0);
-      return {
-        ...receipt,
-        refunds,
-        pending_refunds: pendingRefunds,
-        refunded_total: refundedTotal,
-        pending_refund_total: pendingRefundTotal,
-        refundable_balance: Math.max(0, Number(receipt.total || 0) - refundedTotal - pendingRefundTotal),
-      };
-    });
+    return {
+      rows: rows.map((receipt) => {
+        const refunds = refundsByReceipt.get(String(receipt.id)) || [];
+        const refundedTotal = refunds.reduce((sum, refund) => sum + Number(refund.amount || 0), 0);
+        const pendingRefunds = pendingByReceipt.get(String(receipt.id)) || [];
+        const pendingRefundTotal = pendingRefunds.reduce((sum, adjustment) => sum + Number(adjustment.amount || 0), 0);
+        return {
+          ...receipt,
+          refunds,
+          pending_refunds: pendingRefunds,
+          refunded_total: refundedTotal,
+          pending_refund_total: pendingRefundTotal,
+          refundable_balance: Math.max(0, Number(receipt.total || 0) - refundedTotal - pendingRefundTotal),
+        };
+      }),
+      truncated: receiptPage.truncated || refundPage.truncated || pendingPage.truncated,
+      cap: SHIFT_QUERY_CAP,
+      truncatedSources: [
+        ...(receiptPage.truncated ? ['receipts'] : []),
+        ...(refundPage.truncated ? ['refunds'] : []),
+        ...(pendingPage.truncated ? ['pending refunds'] : []),
+      ],
+    };
+  },
+
+  async getShiftReceipts(propertyId, shiftId) {
+    const { rows } = await this.getShiftReceiptsWithMeta(propertyId, shiftId);
+    return rows;
   },
 
   async printData(shiftId, propertyId) {
