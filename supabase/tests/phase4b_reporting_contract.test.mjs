@@ -6,6 +6,9 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const migration = read('../migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql');
 const adrRevparCorrection = read('../migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql');
+const nightAuditMigration = read('../migrations/20261129120000_forward_night_audit_reconciliation_authority.sql');
+const channelMigration = read('../migrations/20261115044500_restore_channel_sync_rpc_functions.sql');
+const governanceBaseline = read('../../docs/audit/PHASE4_GOVERNANCE_BASELINE.md');
 const reportingService = read('../../src/services/reportingService.js');
 const storekeeperDashboardService = read('../../src/services/storekeeperDashboardService.js');
 const storesService = read('../../src/services/storesService.js');
@@ -84,6 +87,38 @@ test('forward correction aligns ADR and RevPAR with authoritative folio room rev
   assert.match(adrRevparCorrection, /'revpar', CASE WHEN v_available_room_nights = 0 THEN 0 ELSE round\(v_room_folio \/ v_available_room_nights, 2\) END/);
   assert.doesNotMatch(adrRevparCorrection, /round\(v_room_revenue \/ v_occupied_room_nights/);
   assert.doesNotMatch(adrRevparCorrection, /round\(v_room_revenue \/ v_available_room_nights/);
+});
+
+test('night audit is a forward-only zero-variance reconciliation boundary', () => {
+  assert.match(nightAuditMigration, /^-- Forward-only Night Audit financial authority correction/);
+  assert.match(nightAuditMigration, /CREATE OR REPLACE FUNCTION public\.fn_run_night_audit\(p_property_id uuid, p_notes text DEFAULT NULL::text\)/);
+  assert.match(nightAuditMigration, /v_reconciliation := public\.fn_phase4b_reconciliation_report\(p_property_id, v_date, v_date\)/);
+  for (const key of [
+    'room_folio_revenue', 'pos_net', 'refunds', 'voids_excluded', 'discounts',
+    'posted_receipt_count', 'room_revenue_variance', 'pos_tax_discount_variance',
+    'pos_split_tender_variance',
+  ]) {
+    assert.ok(nightAuditMigration.includes(`'{totals,${key}}'`), `night audit missing authority key ${key}`);
+  }
+  assert.match(nightAuditMigration, /abs\(v_room_variance\) > 0 or abs\(v_pos_tax_variance\) > 0 or abs\(v_split_variance\) > 0/);
+  assert.match(nightAuditMigration, /Night audit reconciliation variance must be zero/);
+  assert.doesNotMatch(nightAuditMigration, /public\.pos_receipts\b/);
+  assert.match(nightAuditMigration, /v_total := round\(v_pos_net \+ v_room_folio, 2\)/);
+  assert.match(nightAuditMigration, /REVOKE ALL ON FUNCTION public\.fn_run_night_audit\(uuid, text\)\s+FROM PUBLIC, anon/);
+  assert.match(nightAuditMigration, /GRANT EXECUTE ON FUNCTION public\.fn_run_night_audit\(uuid, text\)\s+TO authenticated, service_role/);
+  assert.doesNotMatch(nightAuditMigration, /\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b|\bALTER\s+TABLE\b/i);
+});
+
+test('observed production state resolves the channel receiver authority finding', () => {
+  assert.match(channelMigration, /create or replace function public\.fn_receive_channel_reservation\(/);
+  assert.match(channelMigration, /v_role <> 'service_role'/);
+  assert.match(channelMigration, /Channel connection does not belong to this property/);
+  assert.match(channelMigration, /revoke all on function public\.fn_receive_channel_reservation\(uuid,uuid,text,text,jsonb\) from public, anon/);
+  assert.match(channelMigration, /grant execute on function public\.fn_receive_channel_reservation\(uuid,uuid,text,text,jsonb\) to authenticated, service_role/);
+  assert.match(governanceBaseline, /fn_receive_channel_reservation\(uuid,uuid,text,text,jsonb\)/);
+  assert.match(governanceBaseline, /20261115044449/);
+  assert.match(governanceBaseline, /static channel-injection concern is resolved in the observed applied state/);
+  assert.match(governanceBaseline, /no new migration is required for that finding/);
 });
 
 test('corrected management RPC masks valuation and exposes explicit reconciliation variances', () => {
