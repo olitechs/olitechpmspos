@@ -3,9 +3,9 @@
 **Branch:** `audit/phase4-reports-night-audit`
 **Base:** `main` at `e0aa0c217704d4ca4ba749dd8c6f3915eac35b09`
 **Date:** 2026-11-27
-**Status:** BASELINE PREPARED — no migration applied, no database connection used, no implementation authorized.
+**Status:** BASELINE SUPERSEDED BY OBSERVED STATE — read-only production catalog recorded in section 9; forward corrections remain repository-only until deployed.
 
-This note is the Phase 4A governance/baseline deliverable from `PHASE4-AUDIT.md` section 5. It is read-only repository evidence plus preflight SQL for a controlled staging or production-equivalent database. It does not reconcile the live migration ledger and does not approve Phase 4B–4E.
+This note is the Phase 4A governance/baseline deliverable from `PHASE4-AUDIT.md` section 5. It began as read-only repository evidence plus preflight SQL, and section 9 now records an observed read-only production catalog inventory. It does not approve Phase 4B–4E or authorize a deployment by itself.
 
 ## 1. Scope and evidence limits
 
@@ -17,7 +17,7 @@ Known historical baseline facts:
 - `docs/DATABASE_MIGRATION_RECONCILIATION.md` recorded eight exact SQL files applied on 2026-11-14 under generated remote versions different from their repository prefixes. It states that `supabase_migrations.schema_migrations` is the ledger comparison point, that matching schema objects are not proof of application, and that migration repair must use the supported Supabase CLI rather than direct ledger DML.
 - `docs/PHASE_10_PRODUCTION_QA.md` records later live verification for specific integrity items but is not a full migration reconciliation.
 
-No live Supabase project was queried for this note. Every “applied” or “unapplied” statement below is therefore a repository-static classification or a historical snapshot, not a current production fact.
+The original baseline was repository-static. Section 9 records the later read-only production catalog observation; statements outside section 9 remain repository-static classifications or historical snapshots unless explicitly cross-referenced to that observed state.
 
 ## 2. Governance rules
 
@@ -62,7 +62,7 @@ These are repository-file defects. They must not be “fixed” in place if the 
 | `20261114100000_pos_shift_opening_notes.sql` | Drops the old `(uuid,numeric)` signature and creates `(uuid,numeric,text)` with defaults (lines 19–25). `20261117133000_...` later creates `(uuid,numeric)` again (line 526). | Depending on applied order, two overloads can coexist. `shiftService.js` omits `p_notes` when blank, so note-free and note-bearing opens can resolve to different permissions and duplicate-shift rules. |
 | `20261115120000_pos_cash_variance_threshold.sql` | Adds property threshold column on `property_settings` (lines 10–18). `20261117134500_...` still hardcodes `500` at lines 165–178. | Frontend setting is not authoritative until the close RPC reads the property value. |
 | `20261119120000_phase2_folio_room_charge_control.sql` | Posted accommodation RPC uses `nightaudit.run`; `fn_run_night_audit` in `20261117133000_...` uses `back_office.reports.view`. | Night Audit and accommodation posting do not share one permission contract. |
-| `fn_create_laundry_order_with_folio` | No migration defines this RPC. Only `src/pages/FrontOfficeLaundry.jsx:32`, `docs/adr/ADR-0004-services-only-data-access.md:47`, and a source-string assertion in `supabase/tests/front_office_workspace_contract.test.mjs:31` reference it. | The current route calls a missing server function; a string-only contract test gives false confidence. |
+| `fn_create_laundry_order_with_folio` | No repository migration defines this RPC. Only `src/pages/FrontOfficeLaundry.jsx:32`, `docs/adr/ADR-0004-services-only-data-access.md:47`, and a source-string assertion in `supabase/tests/front_office_workspace_contract.test.mjs:31` reference it. Section 9 observes the applied function in production under ledger `20261112165032`. | The live function exists, but source/repository convergence still requires a forward-only migration; a string-only contract test remains insufficient. |
 
 ## 5. Function supersession chains
 
@@ -201,7 +201,7 @@ Expected safe observations:
 
 - `fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)` exists exactly once, is not executable by `anon`, and contains service-role or member plus connection-ownership checks.
 - `fn_open_cashier_shift` has one intended callable shape for the client. If both `(uuid,numeric)` and `(uuid,numeric,text)` exist, record both before changing anything.
-- `fn_create_laundry_order_with_folio` returning zero rows confirms the missing RPC finding. `fn_create_laundry_order(uuid,uuid,uuid,text,jsonb,numeric,text)` from `0030_recipes_laundry_transfers.sql` is the currently defined migration-backed function.
+- `fn_create_laundry_order_with_folio` returning zero rows would confirm the repository-static missing-RPC finding. The observed production catalog in section 9 instead shows this RPC applied under ledger `20261112165032`; `fn_create_laundry_order(uuid,uuid,uuid,text,jsonb,numeric,text)` from `0030_recipes_laundry_transfers.sql` remains the migration-backed sibling function.
 
 ### 6.4 RLS and relevant columns
 
@@ -350,8 +350,37 @@ No `supabase db push`, `supabase migration repair`, SQL Editor application, prod
 ## 8. Status
 
 - Repository inventory: complete for Phase 4A static evidence.
-- Live applied-state reconciliation: not performed.
-- Staging verification: not performed.
-- Forward corrections: none authored.
-- Application code: unchanged.
-- Next action: owner approval of D31–D38 and selection of one implementation slice, starting with 4B if approved.
+- Live applied-state reconciliation: completed for the read-only Phase 4 catalog inventory in section 9.
+- Staging verification: not performed; the protected staging secret remains unavailable.
+- Forward corrections: pending repository convergence for the observed applied authority.
+- Application code: unchanged by this governance note.
+- Next action: add forward-only repository migrations for the observed laundry and night-audit authority, then re-run the disposable and read-only catalog checks.
+
+## 9. Observed production applied state (2026-11-29)
+
+Evidence: manual `workflow_dispatch` run `46254227020` of `.github/workflows/phase4-runtime-sql.yml`, job `read-only-production-catalog`, typed confirmation `VERIFY-PRODUCTION`, host/database/project-ref guards, and `PGOPTIONS='-c default_transaction_read_only=on'`. The disposable Phase 4 runtime job in the same run passed. No production write, schema change, ledger edit, or business row read was attempted; only catalog metadata was captured. The log artifact is restricted and is not committed.
+
+Observed environment: PostgreSQL 17.6, database `postgres`, with `supabase_migrations.schema_migrations` present.
+
+Observed ledger (10 rows): `20261003114705 reconcile_missing_recipe_laundry_transfer_schema_20261003`, `20261008143221 phase8_reporting_management`, `20261008143901 phase8_reporting_accuracy`, `20261109071304 shift_control_v2_single_open_shift_and_reports`, `20261112165032 harden_laundry_folio_rpc_search_path`, `20261115044334 restore_channel_reservation_event_schema`, `20261115044348 restrict_channel_event_direct_table_access`, `20261115044449 restore_channel_sync_rpc_functions`, `20261117121625 gate_folio_reversal_and_shift_report_permissions`, and `20261128054509 phase4b_reporting_loaders_compat`. Versions `20261127120000` and `20261129100000` are not recorded.
+
+Observed authority and grants:
+
+- `fn_create_laundry_order_with_folio(uuid,uuid,jsonb,text)` exists, returns `jsonb`, is `SECURITY DEFINER`, uses `search_path=public, pg_temp`, and grants `anon_execute=f`, `authenticated_execute=t`, `service_role_execute=t`. Its body checks authentication, property membership, a checked-in reservation, and item validity, then creates a laundry order and a `source='other'` folio charge. The live RPC is not missing; the remaining defect is the absent migration-backed repository definition.
+- `fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)` exists under ledger version `20261115044449` with the corrected service-role or property-member plus connection-ownership authority. Grants are `anon_execute=f`, `authenticated_execute=t`, `service_role_execute=t`. The static channel-injection concern is resolved in the observed applied state; no new migration is required for that finding.
+- `fn_phase4b_management_report(uuid,date,date)` and `fn_phase4b_reconciliation_report(uuid,date,date)` exist under ledger version `20261128054509` with authenticated-only execution. ADR/RevPAR still inherit the reservation-rate `room_revenue` numerator from `fn_management_report`, so the forward ADR/RevPAR correction remains pending deployment.
+- `fn_run_night_audit(uuid,text)` exists with `search_path=public` and grants `anon_execute=f`, `authenticated_execute=t`, `service_role_execute=t`. It still derives tender totals from `pos_receipts.payment_method`, including `'room'`, instead of the reconciliation authority; a forward-only correction is required.
+- `fn_open_cashier_shift` is observed only as `(uuid,numeric)` and `fn_close_cashier_shift` only as `(uuid,numeric,text)`; the duplicate shift-open overload concern is resolved in production.
+- `fn_management_report(uuid,date,date)` still has `anon_execute=t`. No grant was widened during this inventory, and the legacy report must not be used as the valuation authority without the corrected RPC.
+
+Observed RLS and schema facts: RLS is enabled on all 17 relevant tables and 37 policies were observed. `property_settings.pos_cash_variance_threshold` exists with default `500`; `cashier_shifts.variance_approved_by` and `cashier_shifts.variance_approved_at` exist. `night_audits` has `status`, `total_revenue`, `room_revenue`, and `notes`, but no `request_key`; no schema rewrite is authorized by this note.
+
+Resolved static expectations:
+
+1. The channel receiver is not browser-exposed and its applied authorization is correct.
+2. Laundry folio posting works in production because the authoritative RPC is applied, but repository/source convergence still requires a forward migration.
+3. The duplicate shift-open overload is not present in production.
+4. The night-audit permission gate is live; its financial authority correction is still pending.
+5. The Phase 4B reporting RPCs are live; their ADR/RevPAR correction is still pending.
+
+Deployment consequence: any correction must be a new forward-only migration with a unique version. Do not edit, rename, renumber, or replay `20261112165032`, `20261115044449`, `20261128054509`, or the statically blocked legacy files.
