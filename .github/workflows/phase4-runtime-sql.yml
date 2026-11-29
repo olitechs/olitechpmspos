@@ -11,6 +11,8 @@ on:
     paths:
       - 'supabase/migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql'
       - 'supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql'
+      - 'supabase/migrations/20261129110000_forward_laundry_folio_rpc_repository_convergence.sql'
+      - 'supabase/migrations/20261129120000_forward_night_audit_reconciliation_authority.sql'
       - 'supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql'
       - 'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql'
       - 'supabase/tests/fixtures/phase4_runtime_base.sql'
@@ -24,6 +26,8 @@ on:
     paths:
       - 'supabase/migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql'
       - 'supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql'
+      - 'supabase/migrations/20261129110000_forward_laundry_folio_rpc_repository_convergence.sql'
+      - 'supabase/migrations/20261129120000_forward_night_audit_reconciliation_authority.sql'
       - 'supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql'
       - 'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql'
       - 'supabase/tests/fixtures/phase4_runtime_base.sql'
@@ -84,19 +88,14 @@ jobs:
       - name: Apply ADR and RevPAR forward correction
         run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql
 
+      - name: Apply applied laundry folio RPC convergence
+        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129110000_forward_laundry_folio_rpc_repository_convergence.sql
+
       - name: Apply channel ingestion authorization restoration
         run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql
 
-      - name: Extract and apply the migrated night audit function
-        run: |
-          set -euo pipefail
-          awk '
-            /^CREATE OR REPLACE FUNCTION public\.fn_run_night_audit\(p_property_id uuid, p_notes text/ { capture = 1 }
-            capture { print }
-            capture && /^\$function\$$/ { getline; print; exit }
-          ' supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql > "$RUNNER_TEMP/phase4_night_audit.sql"
-          test -s "$RUNNER_TEMP/phase4_night_audit.sql"
-          psql -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/phase4_night_audit.sql"
+      - name: Apply night audit reconciliation authority
+        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129120000_forward_night_audit_reconciliation_authority.sql
 
       - name: Verify night audit, reconciliation, void exclusion and channel authorization
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/phase4_runtime_assertions.sql
