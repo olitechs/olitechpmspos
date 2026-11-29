@@ -125,6 +125,7 @@ export default function ShiftManagementPage({ propertyId, currentShift, loadErro
           <div className="p-5">
             {summaryLoading && <p role="status" className="text-sm text-[var(--text-muted)]">Loading shift totals…</p>}
             {summaryError && <p role="alert" className="mb-3 rounded-xl bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger-text)]">{summaryError}</p>}
+            {summary?.detailTruncated && <p role="status" className="mb-3 rounded-xl border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm font-semibold text-[var(--warning-text)]">Detailed receipt rows are limited to the first {summary.truncationCap}. Expected drawer cash still comes from server reconciliation.</p>}
             {summary && (
               <>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
