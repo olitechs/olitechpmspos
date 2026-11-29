@@ -40,7 +40,8 @@ const patterns = [
   ['hex color literal', /#[0-9a-fA-F]{3,8}\b/],
   ['rgb/hsl color literal', /\b(?:rgba?|hsla?)\(\s*[-\d.]+/i],
   ['Tailwind palette color utility', /(?<![\w-])(?:(?:[a-z-]+):)*(?:bg|text|border|ring|fill|stroke|divide|outline|from|via|to|accent)-(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-[\w/.[\]%-]+)?(?![\w-])/],
-  ['literal black/white CSS color', /(?:^|[;{\s])(?:color|background(?:-color)?|border(?:-color)?|fill|stroke)\s*:\s*['"]?(?:black|white)\b/i],
+  ['literal black/white CSS color', /(?:^|[;{\s,])(?:color|background(?:-color)?|border(?:-color)?|fill|stroke)\s*:\s*['"]?(?:black|white)\b/i],
+  ['malformed token alpha interpolation', /(?:\$\{[A-Z][A-Z0-9_]*\}|var\(\s*--[\w-]+\))[0-9a-fA-F]{2}\b/],
 ];
 
 for (const { path, absolute } of files) {
