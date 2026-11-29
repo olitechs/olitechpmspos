@@ -1,0 +1,501 @@
+name: Apply Phase 4 Gate 4 Forward Migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type PREFLIGHT-ONLY or APPLY-GATE4-PRODUCTION
+        required: true
+        default: PREFLIGHT-ONLY
+        type: choice
+        options:
+          - PREFLIGHT-ONLY
+          - APPLY-GATE4-PRODUCTION
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase4-gate4-forward-production
+  cancel-in-progress: false
+
+jobs:
+  apply-forward-migrations:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.confirm == 'PREFLIGHT-ONLY' || inputs.confirm == 'APPLY-GATE4-PRODUCTION') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      EXPECTED_PRODUCTION_HOST: ${{ vars.PHASE4_PRODUCTION_DB_HOST }}
+      EXPECTED_PRODUCTION_PROJECT_REF: ${{ vars.PHASE4_PRODUCTION_PROJECT_REF }}
+      EXPECTED_PRODUCTION_DB: ${{ vars.PHASE4_PRODUCTION_DB_NAME }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Require typed production confirmation
+        run: |
+          if [ "$CONFIRM" != 'PREFLIGHT-ONLY' ] && [ "$CONFIRM" != 'APPLY-GATE4-PRODUCTION' ]; then
+            echo "::error::Confirmation input must be exactly PREFLIGHT-ONLY or APPLY-GATE4-PRODUCTION."
+            exit 1
+          fi
+
+      - name: Verify production secrets and variables
+        run: |
+          for value in "$SUPABASE_DB_URL" "$SUPABASE_ACCESS_TOKEN" "$SUPABASE_PROJECT_REF" "$EXPECTED_PRODUCTION_HOST" "$EXPECTED_PRODUCTION_PROJECT_REF" "$EXPECTED_PRODUCTION_DB"; do
+            if [ -z "$value" ]; then
+              echo "::error::Required production secret or variable is missing."
+              exit 1
+            fi
+          done
+          if [ "$SUPABASE_PROJECT_REF" != "$EXPECTED_PRODUCTION_PROJECT_REF" ]; then
+            echo "::error::SUPABASE_PROJECT_REF does not match PHASE4_PRODUCTION_PROJECT_REF."
+            exit 1
+          fi
+
+      - name: Verify production database target
+        run: |
+          db_host="$(node -e "const u=new URL(process.env.SUPABASE_DB_URL); process.stdout.write(u.hostname)" 2>/dev/null || true)"
+          db_name="$(node -e "const u=new URL(process.env.SUPABASE_DB_URL); process.stdout.write(decodeURIComponent(u.pathname).replace(/^\//,''))" 2>/dev/null || true)"
+          if [ "$db_host" != "$EXPECTED_PRODUCTION_HOST" ]; then
+            echo "::error::SUPABASE_DB_URL host does not match the production host variable."
+            exit 1
+          fi
+          if [ "$db_name" != "$EXPECTED_PRODUCTION_DB" ]; then
+            echo "::error::SUPABASE_DB_URL database does not match the production database variable."
+            exit 1
+          fi
+          echo "Production database target guarded: $db_host/$db_name"
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Preflight production catalog (read only)
+        env:
+          PGOPTIONS: '-c default_transaction_read_only=on'
+        run: |
+          cat > /tmp/phase4_gate4_preflight.sql <<'SQL'
+          do $do$
+          declare
+            v_schema_migrations boolean;
+            v_ledger_28054509 text;
+            v_ledger_27120000 text;
+            v_ledger_29100000 text;
+            v_ledger_29110000 text;
+            v_ledger_29120000 text;
+            fn_management text;
+            fn_reconciliation text;
+            fn_laundry_3 text;
+            fn_laundry_4 text;
+            fn_night_audit text;
+            v_anon_management text;
+            v_auth_management text;
+            v_service_management text;
+            v_anon_reconciliation text;
+            v_auth_reconciliation text;
+            v_service_reconciliation text;
+            v_anon_laundry text;
+            v_auth_laundry text;
+            v_service_laundry text;
+            v_anon_night text;
+            v_auth_night text;
+            v_service_night text;
+            v_keys text;
+            v_key text;
+            v_fail boolean := false;
+          begin
+            select to_regclass('supabase_migrations.schema_migrations') is not null
+              into v_schema_migrations;
+            if not v_schema_migrations then
+              raise exception 'Production migration ledger table is missing.';
+            end if;
+
+            begin
+              execute $q$select version from supabase_migrations.schema_migrations where version = '20261128054509'$q$
+                into v_ledger_28054509;
+            exception when others then v_ledger_28054509 := null;
+            end;
+            begin
+              execute $q$select version from supabase_migrations.schema_migrations where version = '20261127120000'$q$
+                into v_ledger_27120000;
+            exception when others then v_ledger_27120000 := null;
+            end;
+            begin
+              execute $q$select version from supabase_migrations.schema_migrations where version = '20261129100000'$q$
+                into v_ledger_29100000;
+            exception when others then v_ledger_29100000 := null;
+            end;
+            begin
+              execute $q$select version from supabase_migrations.schema_migrations where version = '20261129110000'$q$
+                into v_ledger_29110000;
+            exception when others then v_ledger_29110000 := null;
+            end;
+            begin
+              execute $q$select version from supabase_migrations.schema_migrations where version = '20261129120000'$q$
+                into v_ledger_29120000;
+            exception when others then v_ledger_29120000 := null;
+            end;
+
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_management
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_reconciliation
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_laundry_3
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_laundry_4
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb, p_source text'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_night_audit
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
+             limit 1;
+
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_anon_management
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
+               and r.rolname = 'anon';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_auth_management
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
+               and r.rolname = 'authenticated';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_service_management
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
+               and r.rolname = 'service_role';
+
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_anon_reconciliation
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
+               and r.rolname = 'anon';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_auth_reconciliation
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
+               and r.rolname = 'authenticated';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_service_reconciliation
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
+               and r.rolname = 'service_role';
+
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_anon_laundry
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and r.rolname = 'anon';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_auth_laundry
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and r.rolname = 'authenticated';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_service_laundry
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and r.rolname = 'service_role';
+
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_anon_night
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
+               and r.rolname = 'anon';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_auth_night
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
+               and r.rolname = 'authenticated';
+            select coalesce(array_to_string(array_agg(r.rolname order by r.rolname), ','), '')
+              into v_service_night
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+              left join pg_proc_acl a on a.objid = p.oid and a.privilege_type = 'EXECUTE'
+              left join pg_roles r on r.oid = a.grantee
+             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
+               and r.rolname = 'service_role';
+
+            select pg_get_functiondef(p.oid)
+              into v_keys
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
+               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_from date, p_to date'
+             limit 1;
+
+            raise notice 'phase4-gate4-ledger: 20261128054509=% 20261127120000=% 20261129100000=% 20261129110000=% 20261129120000=%',
+              coalesce(v_ledger_28054509, 'absent'), coalesce(v_ledger_27120000, 'absent'),
+              coalesce(v_ledger_29100000, 'absent'), coalesce(v_ledger_29110000, 'absent'),
+              coalesce(v_ledger_29120000, 'absent');
+            raise notice 'phase4-gate4-functions: management=% reconciliation=% laundry3=% laundry4=% night=%',
+              coalesce(fn_management, 'absent'), coalesce(fn_reconciliation, 'absent'),
+              coalesce(fn_laundry_3, 'absent'), coalesce(fn_laundry_4, 'absent'), coalesce(fn_night_audit, 'absent');
+            raise notice 'phase4-gate4-execute: management(anon,auth,service)=(%,%,%) reconciliation(%,%,%) laundry(%,%,%) night(%,%,%)',
+              v_anon_management, v_auth_management, v_service_management,
+              v_anon_reconciliation, v_auth_reconciliation, v_service_reconciliation,
+              v_anon_laundry, v_auth_laundry, v_service_laundry,
+              v_anon_night, v_auth_night, v_service_night;
+
+            if v_ledger_28054509 is null then
+              raise exception 'Expected production ledger 20261128054509 is absent; Phase 4B compatibility baseline not proven.';
+            end if;
+            if v_ledger_27120000 is not null then
+              raise exception 'Unexpected production ledger 20261127120000; do not replay a second Phase 4B baseline.';
+            end if;
+            if v_ledger_29100000 is not null or v_ledger_29110000 is not null or v_ledger_29120000 is not null then
+              raise exception 'One or more target forward migrations are already marked applied; do not replay blindly.';
+            end if;
+            if fn_management is distinct from 'p_property_id uuid, p_from date, p_to date' then
+              raise exception 'Expected fn_phase4b_management_report(uuid,date,date) signature is absent.';
+            end if;
+            if fn_reconciliation is distinct from 'p_property_id uuid, p_from date, p_to date' then
+              raise exception 'Expected fn_phase4b_reconciliation_report(uuid,date,date) signature is absent.';
+            end if;
+            if fn_laundry_3 is null then
+              raise exception 'Expected production fn_create_laundry_order_with_folio(uuid,uuid,jsonb) is absent.';
+            end if;
+            if fn_night_audit is distinct from 'p_property_id uuid, p_notes text' then
+              raise exception 'Expected fn_run_night_audit(uuid,text) signature is absent.';
+            end if;
+            if v_anon_management <> '' or v_auth_management = '' or v_service_management = '' then
+              raise exception 'Phase 4B management report execution grants changed unexpectedly.';
+            end if;
+            if v_anon_reconciliation <> '' or v_auth_reconciliation = '' or v_service_reconciliation = '' then
+              raise exception 'Phase 4B reconciliation report execution grants changed unexpectedly.';
+            end if;
+            if v_anon_laundry <> '' or v_auth_laundry = '' or v_service_laundry = '' then
+              raise exception 'Laundry folio RPC execution grants changed unexpectedly.';
+            end if;
+            if v_anon_night <> '' or v_auth_night = '' or v_service_night = '' then
+              raise exception 'Night audit RPC execution grants changed unexpectedly.';
+            end if;
+            if v_keys is null then
+              raise exception 'Phase 4B reconciliation function definition is unavailable.';
+            end if;
+
+            for v_key in select unnest(array[
+              'room_folio_revenue', 'pos_net', 'refunds', 'voids_excluded', 'discounts',
+              'posted_receipt_count', 'room_revenue_variance', 'pos_tax_discount_variance',
+              'pos_split_tender_variance', 'posted_receipts', 'tender_allocations'
+            ]) loop
+              if position(v_key in v_keys) = 0 then
+                v_fail := true;
+                raise notice 'phase4-gate4-missing-key: %', v_key;
+              end if;
+            end loop;
+            if v_fail then
+              raise exception 'Phase 4B reconciliation function definition is missing required canonical keys.';
+            end if;
+
+            raise notice 'phase4-gate4-preflight: PASS';
+          end
+          $do$;
+          SQL
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f /tmp/phase4_gate4_preflight.sql
+
+      - name: Apply 20261129100000 ADR/RevPAR alignment
+        if: ${{ inputs.confirm == 'APPLY-GATE4-PRODUCTION' }}
+        run: |
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --single-transaction \
+            -f supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql
+
+      - name: Apply 20261129110000 laundry RPC convergence
+        if: ${{ inputs.confirm == 'APPLY-GATE4-PRODUCTION' }}
+        run: |
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261129110000_forward_laundry_folio_rpc_repository_convergence.sql
+
+      - name: Apply 20261129120000 night audit reconciliation authority
+        if: ${{ inputs.confirm == 'APPLY-GATE4-PRODUCTION' }}
+        run: |
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/20261129120000_forward_night_audit_reconciliation_authority.sql
+
+      - name: Repair migration ledger
+        if: ${{ inputs.confirm == 'APPLY-GATE4-PRODUCTION' }}
+        env:
+          SUPABASE_YES: '1'
+        run: |
+          supabase migration repair \
+            20261129100000 20261129110000 20261129120000 \
+            --status applied --remote="$SUPABASE_PROJECT_REF" --yes
+
+      - name: Verify applied catalog and narrow grants (read only)
+        if: ${{ inputs.confirm == 'APPLY-GATE4-PRODUCTION' }}
+        env:
+          PGOPTIONS: '-c default_transaction_read_only=on'
+        run: |
+          cat > /tmp/phase4_gate4_verify.sql <<'SQL'
+          do $do$
+          declare
+            fn_management text;
+            fn_reconciliation text;
+            fn_laundry_3 text;
+            fn_laundry_4 text;
+            fn_night_audit text;
+            v_body text;
+            v_admin_body text;
+            v_grants text;
+            v_bad text;
+          begin
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_management
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_reconciliation
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_laundry_3
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_laundry_4
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
+               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb, p_source text'
+             limit 1;
+            select pg_get_function_identity_arguments(p.oid)
+              into fn_night_audit
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
+             limit 1;
+
+            if fn_management is distinct from 'p_property_id uuid, p_from date, p_to date'
+               or fn_reconciliation is distinct from 'p_property_id uuid, p_from date, p_to date'
+               or fn_laundry_3 is null or fn_laundry_4 is null
+               or fn_night_audit is distinct from 'p_property_id uuid, p_notes text' then
+              raise exception 'Post-apply function signatures do not match the repository contract.';
+            end if;
+
+            select pg_get_functiondef(p.oid)
+              into v_body
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_phase4b_management_report'
+             limit 1;
+            if position('p_source' in coalesce(v_body, '')) > 0
+               or position('fn_phase4b_reconciliation_report' in coalesce(v_body, '')) = 0 then
+              raise exception 'Management report did not converge to the canonical reconciliation path.';
+            end if;
+
+            select pg_get_functiondef(p.oid)
+              into v_admin_body
+              from pg_proc p
+              join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'fn_run_night_audit'
+             limit 1;
+            if position('fn_phase4b_reconciliation_report' in coalesce(v_admin_body, '')) = 0
+               or position('Night audit reconciliation variance must be zero' in coalesce(v_admin_body, '')) = 0
+               or position('room_revenue_variance' in coalesce(v_admin_body, '')) = 0
+               or position('pos_tax_discount_variance' in coalesce(v_admin_body, '')) = 0
+               or position('pos_split_tender_variance' in coalesce(v_admin_body, '')) = 0 then
+              raise exception 'Night audit function did not converge to zero-tolerance reconciliation authority.';
+            end if;
+
+            select coalesce(string_agg(rolname || ':' || proname || ':' || privilege_type, ',' order by rolname, proname), '')
+              into v_grants
+              from (
+                select r.rolname, p.proname, a.privilege_type
+                  from pg_proc p
+                  join pg_namespace n on n.oid = p.pronamespace
+                  left join pg_proc_acl a on a.objid = p.oid
+                  left join pg_roles r on r.oid = a.grantee
+                 where n.nspname = 'public'
+                   and p.proname in ('fn_phase4b_management_report','fn_phase4b_reconciliation_report','fn_create_laundry_order_with_folio','fn_run_night_audit')
+                   and r.rolname in ('anon','authenticated','service_role')
+                   and a.privilege_type = 'EXECUTE'
+              ) g;
+            select coalesce(string_agg(s, ','), '')
+              into v_bad
+              from unnest(string_to_array(v_grants, ',')) s
+             where s in ('anon:fn_phase4b_management_report:EXECUTE',
+                         'anon:fn_phase4b_reconciliation_report:EXECUTE',
+                         'anon:fn_create_laundry_order_with_folio:EXECUTE',
+                         'anon:fn_run_night_audit:EXECUTE');
+            if v_bad <> '' then
+              raise exception 'Unexpected anon EXECUTE grants after apply: %', v_bad;
+            end if;
+
+            raise notice 'phase4-gate4-verify: PASS';
+            raise notice 'phase4-gate4-verify-grants: %', v_grants;
+          end
+          $do$;
+          SQL
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f /tmp/phase4_gate4_verify.sql
+
+      - name: Summarize deployment result
+        if: always()
+        run: |
+          echo "confirmation=$CONFIRM"
+          echo "workflow=${{ github.workflow }}"
+          echo "run=${{ github.run_id }}"
