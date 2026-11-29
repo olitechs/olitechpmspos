@@ -59,9 +59,13 @@ test('production catalog check requires typed confirmation and a read-only targe
   );
   assert.match(workflow, /SUPABASE_DB_URL: \$\{\{ secrets\.SUPABASE_DB_URL \}\}/);
   assert.match(workflow, /EXPECTED_PRODUCTION_HOST: \$\{\{ vars\.PHASE4_PRODUCTION_DB_HOST \}\}/);
+  assert.match(
+    workflow,
+    /EXPECTED_PRODUCTION_PROJECT_REF: \$\{\{ vars\.PHASE4_PRODUCTION_PROJECT_REF \}\}/,
+  );
   assert.match(workflow, /EXPECTED_PRODUCTION_DB: \$\{\{ vars\.PHASE4_PRODUCTION_DB_NAME \}\}/);
   assert.match(workflow, /Confirmation input must be exactly VERIFY-PRODUCTION\./);
-  assert.match(workflow, /Protected DB secret does not point to the approved production host\./);
+  assert.match(workflow, /Protected DB secret does not point to the approved production host or project\./);
   assert.match(workflow, /Protected DB target is not the approved production database\./);
   assert.match(workflow, /PGOPTIONS='-c default_transaction_read_only=on'/);
   assert.match(
