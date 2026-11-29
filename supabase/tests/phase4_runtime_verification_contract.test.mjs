@@ -7,11 +7,12 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const workflow = read('../../.github/workflows/phase4-runtime-sql.yml');
 const fixture = read('./fixtures/phase4_runtime_base.sql');
 const assertions = read('./phase4_runtime_assertions.sql');
+const inventory = read('./phase4_applied_state_inventory.sql');
 const packageJson = JSON.parse(read('../../package.json'));
 
 test('Phase 4 runtime SQL uses a disposable database and never writes through protected secrets', () => {
   assert.match(workflow, /name: Phase 4 runtime SQL verification/);
-  assert.match(workflow, /Production is never used/);
+  assert.match(workflow, /No writes are attempted/);
   assert.match(workflow, /image: postgres:17/);
   assert.match(workflow, /POSTGRES_DB: phase4_runtime_test/);
   assert.match(workflow, /Build disposable Phase 4 fixture/);
@@ -25,8 +26,13 @@ test('Phase 4 runtime SQL uses a disposable database and never writes through pr
 
 test('protected catalog check is manual, read-only and refuses unapproved targets', () => {
   assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /Type VERIFY-STAGING or VERIFY-PRODUCTION/);
   assert.match(workflow, /VERIFY-STAGING/);
   assert.match(workflow, /protected-staging-catalog:/);
+  assert.match(
+    workflow,
+    /if: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.confirm == 'VERIFY-STAGING' \}\}/,
+  );
   assert.match(workflow, /PHASE4_STAGING_DB_URL: \$\{\{ secrets\.PHASE4_STAGING_DB_URL \}\}/);
   assert.match(workflow, /EXPECTED_STAGING_HOST: \$\{\{ vars\.PHASE4_STAGING_DB_HOST \}\}/);
   assert.match(workflow, /EXPECTED_STAGING_DB: \$\{\{ vars\.PHASE4_STAGING_DB_NAME \}\}/);
@@ -41,6 +47,65 @@ test('protected catalog check is manual, read-only and refuses unapproved target
   assert.ok(
     protectedPsqlLines.every((line) => /-At|-c 'select/.test(line)),
     'protected secret calls must stay read only',
+  );
+});
+
+test('production catalog check requires typed confirmation and a read-only target guard', () => {
+  assert.match(workflow, /VERIFY-PRODUCTION/);
+  assert.match(workflow, /read-only-production-catalog:/);
+  assert.match(
+    workflow,
+    /if: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.confirm == 'VERIFY-PRODUCTION' \}\}/,
+  );
+  assert.match(workflow, /SUPABASE_DB_URL: \$\{\{ secrets\.SUPABASE_DB_URL \}\}/);
+  assert.match(workflow, /EXPECTED_PRODUCTION_HOST: \$\{\{ vars\.PHASE4_PRODUCTION_DB_HOST \}\}/);
+  assert.match(workflow, /EXPECTED_PRODUCTION_DB: \$\{\{ vars\.PHASE4_PRODUCTION_DB_NAME \}\}/);
+  assert.match(workflow, /Confirmation input must be exactly VERIFY-PRODUCTION\./);
+  assert.match(workflow, /Protected DB secret does not point to the approved production host\./);
+  assert.match(workflow, /Protected DB target is not the approved production database\./);
+  assert.match(workflow, /PGOPTIONS='-c default_transaction_read_only=on'/);
+  assert.match(
+    workflow,
+    /psql "\$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase\/tests\/phase4_applied_state_inventory\.sql/,
+  );
+  assert.match(workflow, /Protected production catalog inventory completed \(read only\)\./);
+
+  const productionPsqlLines = workflow
+    .split('\n')
+    .filter((line) => line.includes('psql "$SUPABASE_DB_URL"'));
+  assert.equal(productionPsqlLines.length, 2, 'expected only the guarded catalog probe and inventory run');
+  assert.ok(
+    productionPsqlLines.every((line) => line.includes("PGOPTIONS='-c default_transaction_read_only=on'")),
+    'production psql calls must be forced read only',
+  );
+  assert.ok(productionPsqlLines.some((line) => /-At/.test(line)), 'expected read-only target probe');
+  assert.ok(
+    productionPsqlLines.some((line) => /-f supabase\/tests\/phase4_applied_state_inventory\.sql/.test(line)),
+    'expected read-only inventory run',
+  );
+});
+
+test('applied-state inventory is catalog-only and registered for CI', () => {
+  assert.match(
+    inventory,
+    /Never edit this file to include DDL, DML, business rows, credentials, or secrets\./,
+  );
+  assert.match(inventory, /default_transaction_read_only=on/);
+  assert.match(inventory, /supabase_migrations\.schema_migrations/);
+  assert.match(inventory, /from pg_proc p/);
+  assert.match(inventory, /from pg_policies/);
+  assert.match(inventory, /from information_schema\.columns/);
+  assert.doesNotMatch(inventory, /\b(insert|update|delete|create|alter|drop|grant|revoke)\b/i);
+
+  const pathSections = workflow.split('paths:').slice(1, 3);
+  assert.equal(pathSections.length, 2, 'expected pull_request and push path filters');
+  assert.ok(
+    pathSections.every((section) => section.includes('supabase/tests/phase4_applied_state_inventory.sql')),
+    'inventory file must be registered in both path filters',
+  );
+  assert.ok(
+    (workflow.match(/supabase\/tests\/phase4_applied_state_inventory\.sql/g) || []).length >= 3,
+    'inventory file must also be used by the production catalog job',
   );
 });
 
