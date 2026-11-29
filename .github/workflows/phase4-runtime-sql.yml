@@ -1,8 +1,9 @@
 name: Phase 4 runtime SQL verification
 
 # All behavioral SQL runs against a disposable GitHub Actions PostgreSQL service.
-# The optional protected-secret job is read-only and refuses any target that is
-# not the explicitly approved staging host and database. Production is never used.
+# Protected catalog jobs are manual and read-only: staging uses a dedicated secret,
+# and production uses the existing SUPABASE_DB_URL only after typed confirmation,
+# host/database guards, and default_transaction_read_only=on. No writes are attempted.
 
 on:
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql'
       - 'supabase/tests/fixtures/phase4_runtime_base.sql'
       - 'supabase/tests/phase4_runtime_assertions.sql'
+      - 'supabase/tests/phase4_applied_state_inventory.sql'
       - 'supabase/tests/phase4_runtime_verification_contract.test.mjs'
       - 'package.json'
       - '.github/workflows/phase4-runtime-sql.yml'
@@ -26,13 +28,14 @@ on:
       - 'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql'
       - 'supabase/tests/fixtures/phase4_runtime_base.sql'
       - 'supabase/tests/phase4_runtime_assertions.sql'
+      - 'supabase/tests/phase4_applied_state_inventory.sql'
       - 'supabase/tests/phase4_runtime_verification_contract.test.mjs'
       - 'package.json'
       - '.github/workflows/phase4-runtime-sql.yml'
   workflow_dispatch:
     inputs:
       confirm:
-        description: 'Type VERIFY-STAGING to run the read-only protected catalog check'
+        description: 'Type VERIFY-STAGING or VERIFY-PRODUCTION to run a read-only protected catalog check'
         required: false
         default: ''
 
@@ -99,7 +102,7 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/phase4_runtime_assertions.sql
 
   protected-staging-catalog:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm == 'VERIFY-STAGING' }}
     needs: phase4-sql-runtime
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -163,3 +166,53 @@ jobs:
             exit 1
           fi
           echo "Protected staging catalog check passed (read only)."
+
+  read-only-production-catalog:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm == 'VERIFY-PRODUCTION' }}
+    needs: phase4-sql-runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      EXPECTED_PRODUCTION_HOST: ${{ vars.PHASE4_PRODUCTION_DB_HOST }}
+      EXPECTED_PRODUCTION_DB: ${{ vars.PHASE4_PRODUCTION_DB_NAME }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Require typed production confirmation
+        if: ${{ inputs.confirm != 'VERIFY-PRODUCTION' }}
+        run: |
+          echo "::error::Confirmation input must be exactly VERIFY-PRODUCTION."
+          exit 1
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Refuse unapproved production targets and read catalog
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::Repository secret SUPABASE_DB_URL is not configured."
+            exit 1
+          fi
+          if [ -z "${EXPECTED_PRODUCTION_HOST:-}" ] || [ -z "${EXPECTED_PRODUCTION_DB:-}" ]; then
+            echo "::error::Set PHASE4_PRODUCTION_DB_HOST and PHASE4_PRODUCTION_DB_NAME repository variables before using the protected check."
+            exit 1
+          fi
+          case "$SUPABASE_DB_URL" in
+            *"$EXPECTED_PRODUCTION_HOST"*) ;;
+            *)
+              echo "::error::Protected DB secret does not point to the approved production host."
+              exit 1
+              ;;
+          esac
+          actual_db="$(PGOPTIONS='-c default_transaction_read_only=on' psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c 'select current_database()')"
+          if [ "$actual_db" != "$EXPECTED_PRODUCTION_DB" ]; then
+            echo "::error::Protected DB target is not the approved production database."
+            exit 1
+          fi
+          PGOPTIONS='-c default_transaction_read_only=on' psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/phase4_applied_state_inventory.sql
+          echo "Protected production catalog inventory completed (read only)."
