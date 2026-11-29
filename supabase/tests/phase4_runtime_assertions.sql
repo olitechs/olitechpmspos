@@ -22,6 +22,9 @@ BEGIN
   IF to_regprocedure('public.fn_run_night_audit(uuid,text)') IS NULL THEN
     RAISE EXCEPTION 'fn_run_night_audit(uuid,text) was not applied';
   END IF;
+  IF to_regprocedure('public.fn_create_laundry_order_with_folio(uuid,uuid,jsonb,text)') IS NULL THEN
+    RAISE EXCEPTION 'fn_create_laundry_order_with_folio(uuid,uuid,jsonb,text) was not applied';
+  END IF;
   IF to_regprocedure('public.fn_phase4b_management_report(uuid,date,date)') IS NULL THEN
     RAISE EXCEPTION 'fn_phase4b_management_report(uuid,date,date) was not applied';
   END IF;
@@ -46,6 +49,7 @@ DELETE FROM public.cashier_shifts;
 DELETE FROM public.pos_receipts;
 DELETE FROM public.payments;
 DELETE FROM public.folio_charges;
+DELETE FROM public.laundry_orders;
 DELETE FROM public.reservations;
 DELETE FROM public.rooms;
 DELETE FROM public.products;
@@ -89,7 +93,7 @@ INSERT INTO public.folio_charges(id, property_id, reservation_id, source, descri
 INSERT INTO public.payments(id, property_id, reservation_id, folio_charge_id, method, amount, status, created_at) VALUES
   ('70000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
    '50000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000001',
-   'card', 380, 'posted', '2026-11-20 10:00:00+03'),
+   'card', 400, 'posted', '2026-11-20 10:00:00+03'),
   ('70000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001',
    '50000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000002',
    'cash', 20, 'posted', '2026-11-20 10:05:00+03');
@@ -111,7 +115,7 @@ INSERT INTO public.pos_receipts(id, property_id, order_number, subtotal, discoun
 
 INSERT INTO public.pos_receipt_payments(id, property_id, receipt_id, payment_method, amount, created_at) VALUES
   ('90000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
-   '80000000-0000-0000-0000-000000000005', 'cash', 55, '2026-11-20 11:21:00+03');
+   '80000000-0000-0000-0000-000000000005', 'cash', 60, '2026-11-20 11:21:00+03');
 
 INSERT INTO public.cashier_refunds(id, property_id, receipt_id, method, amount, created_at) VALUES
   ('a0000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
@@ -200,6 +204,27 @@ BEGIN
     ('e0000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001',
      'approved', 'discount', 5, '2026-11-20 12:47:00+03');
 
+  -- Prove zero tolerance before the successful close. Temporarily break the
+  -- authoritative room payment and split tender evidence, then restore it.
+  UPDATE public.payments SET amount = 380
+  WHERE id = '70000000-0000-0000-0000-000000000001';
+  UPDATE public.pos_receipt_payments SET amount = 55
+  WHERE id = '90000000-0000-0000-0000-000000000001';
+
+  BEGIN
+    PERFORM public.fn_run_night_audit('10000000-0000-0000-0000-000000000001', 'variance must fail');
+    RAISE EXCEPTION 'night audit ignored reconciliation variance';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM NOT LIKE 'Night audit reconciliation variance must be zero: room 20.00, pos tax/discount 0.00, split tender -5.00%' THEN
+      RAISE;
+    END IF;
+  END;
+
+  UPDATE public.payments SET amount = 400
+  WHERE id = '70000000-0000-0000-0000-000000000001';
+  UPDATE public.pos_receipt_payments SET amount = 60
+  WHERE id = '90000000-0000-0000-0000-000000000001';
+
   v_audit := public.fn_run_night_audit('10000000-0000-0000-0000-000000000001', 'runtime check');
 
   IF v_audit.status <> 'closed' THEN
@@ -211,16 +236,16 @@ BEGIN
   IF v_audit.started_by <> '30000000-0000-0000-0000-000000000001'::uuid THEN
     RAISE EXCEPTION 'night audit actor was not the authenticated manager';
   END IF;
-  IF v_audit.total_revenue <> 450 OR v_audit.transaction_count <> 5 THEN
-    RAISE EXCEPTION 'night audit counted %, % transactions; expected 450, 5',
+  IF v_audit.total_revenue <> 843 OR v_audit.transaction_count <> 5 THEN
+    RAISE EXCEPTION 'night audit counted %, % transactions; expected 843, 5',
       v_audit.total_revenue, v_audit.transaction_count;
   END IF;
-  IF v_audit.cash_revenue <> 100 OR v_audit.card_revenue <> 200
-     OR v_audit.mpesa_revenue <> 50 OR v_audit.room_revenue <> 40 THEN
+  IF v_audit.cash_revenue <> 160 OR v_audit.card_revenue <> 200
+     OR v_audit.mpesa_revenue <> 50 OR v_audit.room_revenue <> 440 THEN
     RAISE EXCEPTION 'night audit tender split was cash %, card %, mpesa %, room %',
       v_audit.cash_revenue, v_audit.card_revenue, v_audit.mpesa_revenue, v_audit.room_revenue;
   END IF;
-  IF v_audit.refunds <> 11 OR v_audit.voids <> 20 OR v_audit.discounts <> 5 THEN
+  IF v_audit.refunds <> 7 OR v_audit.voids <> 999 OR v_audit.discounts <> 0 THEN
     RAISE EXCEPTION 'night audit adjustments were refund %, void %, discount %',
       v_audit.refunds, v_audit.voids, v_audit.discounts;
   END IF;
@@ -274,15 +299,15 @@ BEGIN
   IF (v_reconciliation #>> '{totals,voids_excluded}')::numeric <> 999 THEN
     RAISE EXCEPTION 'void bucket was %, expected 999', v_reconciliation #>> '{totals,voids_excluded}';
   END IF;
-  IF (v_reconciliation #>> '{totals,room_revenue_variance}')::numeric <> 20
+  IF (v_reconciliation #>> '{totals,room_revenue_variance}')::numeric <> 0
      OR (v_reconciliation #>> '{totals,room_payments_excluded_from_variance}')::numeric <> 20 THEN
-    RAISE EXCEPTION 'room variance was % with % excluded, expected 20 / 20',
+    RAISE EXCEPTION 'room variance was % with % excluded, expected 0 / 20',
       v_reconciliation #>> '{totals,room_revenue_variance}',
       v_reconciliation #>> '{totals,room_payments_excluded_from_variance}';
   END IF;
   IF (v_reconciliation #>> '{totals,pos_split_tender_total}')::numeric <> 60
-     OR (v_reconciliation #>> '{totals,pos_split_tender_allocated}')::numeric <> 55
-     OR (v_reconciliation #>> '{totals,pos_split_tender_variance}')::numeric <> -5 THEN
+     OR (v_reconciliation #>> '{totals,pos_split_tender_allocated}')::numeric <> 60
+     OR (v_reconciliation #>> '{totals,pos_split_tender_variance}')::numeric <> 0 THEN
     RAISE EXCEPTION 'split tender evidence was total %, allocated %, variance %',
       v_reconciliation #>> '{totals,pos_split_tender_total}',
       v_reconciliation #>> '{totals,pos_split_tender_allocated}',
@@ -410,5 +435,83 @@ BEGIN
   END IF;
 END
 $channel$;
+
+-- ---------------------------------------------------------------------------
+-- 6. Laundry folio RPC: narrow grants, in-house guard and atomic folio charge.
+-- ---------------------------------------------------------------------------
+DO $laundry$
+DECLARE
+  v_signature text := 'public.fn_create_laundry_order_with_folio(uuid,uuid,jsonb,text)';
+  v_reservation_id uuid := '50000000-0000-0000-0000-000000000002';
+  v_order jsonb;
+  v_charge_count integer;
+  v_order_count integer;
+BEGIN
+  IF to_regprocedure(v_signature) IS NULL THEN
+    RAISE EXCEPTION 'laundry folio RPC signature was not applied';
+  END IF;
+  IF has_function_privilege('anon', v_signature, 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon still has EXECUTE on fn_create_laundry_order_with_folio';
+  END IF;
+  IF NOT has_function_privilege('authenticated', v_signature, 'EXECUTE') THEN
+    RAISE EXCEPTION 'authenticated cannot execute fn_create_laundry_order_with_folio';
+  END IF;
+  IF NOT has_function_privilege('service_role', v_signature, 'EXECUTE') THEN
+    RAISE EXCEPTION 'service_role cannot execute fn_create_laundry_order_with_folio';
+  END IF;
+
+  INSERT INTO public.reservations(id, property_id, room_id, status, guest_name, rate, arrival, departure) VALUES
+    (v_reservation_id, '10000000-0000-0000-0000-000000000001',
+     '40000000-0000-0000-0000-000000000002', 'checked-in', 'Laundry Guest', 250,
+     DATE '2026-11-20', DATE '2026-11-22');
+
+  BEGIN
+    PERFORM public.fn_create_laundry_order_with_folio(
+      '10000000-0000-0000-0000-000000000001',
+      '50000000-0000-0000-0000-000000000001',
+      '[{"name":"Shirt","qty":2,"unit_price":100}]'::jsonb,
+      'should fail'
+    );
+    RAISE EXCEPTION 'laundry order was accepted for a non in-house reservation';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM NOT LIKE 'Laundry folio charges can only be posted to an in-house guest.%' THEN
+      RAISE;
+    END IF;
+  END;
+
+  v_order := public.fn_create_laundry_order_with_folio(
+    '10000000-0000-0000-0000-000000000001',
+    v_reservation_id,
+    '[{"name":"Shirt","qty":2,"unit_price":100}]'::jsonb,
+    'runtime laundry'
+  );
+
+  IF (v_order #>> '{total}')::numeric <> 200 THEN
+    RAISE EXCEPTION 'laundry total was %, expected 200', v_order #>> '{total}';
+  END IF;
+  IF v_order #>> '{status}' IS NULL OR v_order #>> '{order_id}' IS NULL THEN
+    RAISE EXCEPTION 'laundry RPC did not return the persisted order';
+  END IF;
+
+  SELECT count(*) INTO v_order_count
+  FROM public.laundry_orders
+  WHERE property_id = '10000000-0000-0000-0000-000000000001'
+    AND reservation_id = v_reservation_id;
+  IF v_order_count <> 1 THEN
+    RAISE EXCEPTION 'laundry order count was %, expected 1', v_order_count;
+  END IF;
+
+  SELECT count(*) INTO v_charge_count
+  FROM public.folio_charges
+  WHERE property_id = '10000000-0000-0000-0000-000000000001'
+    AND reservation_id = v_reservation_id
+    AND source = 'other'
+    AND amount = 200
+    AND description LIKE 'Laundry order%';
+  IF v_charge_count <> 1 THEN
+    RAISE EXCEPTION 'laundry folio charge count was %, expected 1', v_charge_count;
+  END IF;
+END
+$laundry$;
 
 \echo 'Phase 4 runtime SQL assertions passed.'
