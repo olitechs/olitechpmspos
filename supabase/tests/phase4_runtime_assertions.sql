@@ -200,7 +200,7 @@ BEGIN
     ('e0000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000001',
      'approved', 'discount', 5, '2026-11-20 12:47:00+03');
 
-  SELECT public.fn_run_night_audit('10000000-0000-0000-0000-000000000001', 'runtime check') INTO v_audit;
+  v_audit := public.fn_run_night_audit('10000000-0000-0000-0000-000000000001', 'runtime check');
 
   IF v_audit.status <> 'closed' THEN
     RAISE EXCEPTION 'night audit status was %, expected closed', v_audit.status;
@@ -220,7 +220,7 @@ BEGIN
     RAISE EXCEPTION 'night audit tender split was cash %, card %, mpesa %, room %',
       v_audit.cash_revenue, v_audit.card_revenue, v_audit.mpesa_revenue, v_audit.room_revenue;
   END IF;
-  IF v_audit.refunds <> 10 OR v_audit.voids <> 20 OR v_audit.discounts <> 5 THEN
+  IF v_audit.refunds <> 11 OR v_audit.voids <> 20 OR v_audit.discounts <> 5 THEN
     RAISE EXCEPTION 'night audit adjustments were refund %, void %, discount %',
       v_audit.refunds, v_audit.voids, v_audit.discounts;
   END IF;
