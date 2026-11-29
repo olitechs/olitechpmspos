@@ -142,8 +142,8 @@ CREATE TABLE public.reservations (
   room_id uuid,
   status text NOT NULL DEFAULT 'confirmed',
   rate numeric NOT NULL DEFAULT 0,
-  arrival timestamptz NOT NULL,
-  departure timestamptz NOT NULL
+  arrival date NOT NULL,
+  departure date NOT NULL
 );
 
 CREATE TABLE public.folio_charges (
