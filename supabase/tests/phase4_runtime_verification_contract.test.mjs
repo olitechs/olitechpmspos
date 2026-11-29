@@ -114,19 +114,30 @@ test('applied-state inventory is catalog-only and registered for CI', () => {
 });
 
 test('workflow applies the authoritative migration files to the disposable database', () => {
-  for (const migration of [
+  const migrations = [
     'supabase/migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql',
     'supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql',
+    'supabase/migrations/20261129110000_forward_laundry_folio_rpc_repository_convergence.sql',
+    'supabase/migrations/20261129120000_forward_night_audit_reconciliation_authority.sql',
     'supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql',
-    'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql',
-  ]) {
+  ];
+  for (const migration of migrations) {
     assert.ok(workflow.includes(migration), `workflow does not apply ${migration}`);
   }
 
-  assert.match(workflow, /Extract and apply the migrated night audit function/);
-  assert.ok(workflow.includes('fn_run_night_audit'));
-  assert.ok(workflow.includes('p_property_id uuid, p_notes text'));
-  assert.match(workflow, /test -s "\$RUNNER_TEMP\/phase4_night_audit\.sql"/);
+  const pathSections = workflow.split('paths:').slice(1, 3);
+  assert.equal(pathSections.length, 2, 'expected pull_request and push path filters');
+  for (const migration of migrations.slice(2, 4)) {
+    assert.ok(
+      pathSections.every((section) => section.includes(migration)),
+      `${migration} must trigger both disposable runtime path filters`,
+    );
+  }
+
+  assert.match(workflow, /Apply applied laundry folio RPC convergence/);
+  assert.match(workflow, /Apply night audit reconciliation authority/);
+  assert.doesNotMatch(workflow, /Extract and apply the migrated night audit function/);
+  assert.doesNotMatch(workflow, /RUNNER_TEMP\/phase4_night_audit\.sql/);
   assert.match(workflow, /Verify night audit, reconciliation, void exclusion and channel authorization/);
   assert.match(workflow, /psql -v ON_ERROR_STOP=1 -f supabase\/tests\/phase4_runtime_assertions\.sql/);
 });
@@ -137,11 +148,15 @@ test('runtime assertions cover the financial boundary and channel authority', ()
     'Missing employee permission: back_office.reports.view',
     'Close all cashier shifts before running night audit',
     'Resolve all pending cashier adjustments before night audit',
+    'Night audit reconciliation variance must be zero: room 20.00, pos tax/discount 0.00, split tender -5.00%',
     'Night audit already completed for this business date',
     'fn_phase4b_reconciliation_report',
     'voids_excluded',
     'room_revenue_variance',
     'pos_split_tender_variance',
+    'fn_create_laundry_order_with_folio',
+    'Laundry folio charges can only be posted to an in-house guest',
+    'laundry_orders',
     'fn_phase4b_management_report',
     'valuation_restricted',
     '{hotel,adr}',
@@ -153,6 +168,12 @@ test('runtime assertions cover the financial boundary and channel authority', ()
   ]) {
     assert.ok(assertions.includes(token), `runtime assertions missing ${token}`);
   }
+});
+
+test('disposable fixture models the applied laundry RPC surface', () => {
+  assert.match(fixture, /CREATE TABLE public\.laundry_orders/);
+  assert.match(fixture, /guest_name text/);
+  assert.match(fixture, /status text NOT NULL DEFAULT 'pending'/);
 });
 
 test('architecture suite registers Stores contracts and the Phase 4 runtime contract', () => {
