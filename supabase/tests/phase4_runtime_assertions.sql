@@ -73,7 +73,7 @@ INSERT INTO public.rooms(id, property_id, number, active, status) VALUES
 INSERT INTO public.reservations(id, property_id, room_id, status, rate, arrival, departure) VALUES
   ('50000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
    '40000000-0000-0000-0000-000000000001', 'confirmed', 250,
-   '2026-11-19 08:00:00+03', '2026-11-21 20:00:00+03');
+   DATE '2026-11-19', DATE '2026-11-21');
 
 INSERT INTO public.folio_charges(id, property_id, reservation_id, source, description, amount, reversal_of_id, created_at) VALUES
   ('60000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
