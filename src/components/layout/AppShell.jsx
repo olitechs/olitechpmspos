@@ -36,6 +36,10 @@ function currentRole(user) {
   return normalizeAppRole(normalizeStaffRole(staff?.role || user?.staff?.role || user?.propertyRole || user?.role));
 }
 
+function isWorkspaceRootNav(workspace, path) {
+  return (workspace === 'frontoffice' || workspace === 'stores') && path === `/${workspace}`;
+}
+
 const BACK_OFFICE_PERMISSION = {
   reports: 'back_office.reports.view',
   employees: 'back_office.employees.manage',
@@ -89,7 +93,7 @@ export default function AppShell({ workspace = 'backoffice' }) {
             housekeeping: 'front_office.access', 'night-audit': 'back_office.reports.view',
           })[item[2]] || 'front_office.access')
         : item[3].includes(role)).map(([label, path, id]) => ({
-        id, label, path, icon: FRONT_ICONS[id], active: pathname === path || pathname.startsWith(path + '/'),
+        id, label, path, icon: FRONT_ICONS[id], active: pathname === path || (!isWorkspaceRootNav(workspace, path) && pathname.startsWith(path + '/')),
       }));
     }
     if (workspace === 'pos') return [];
@@ -104,10 +108,10 @@ export default function AppShell({ workspace = 'backoffice' }) {
             adjustments: 'stores.stock.adjust', counts: 'stores.stock.adjust',
             production: 'stores.production.post', history: 'stores.inventory.view',
             valuation: 'stores.inventory.valuation.view', labels: 'stores.inventory.view',
-            reports: 'stores.inventory.view', kds: 'stores.access',
+            reports: 'stores.inventory.view', kds: 'stores.inventory.view',
           })[id] || 'stores.access')
         : (!roles || roles.includes(role))).map(([label, path, id]) => ({
-        id, label, path, icon: STORE_ICONS[id], active: pathname === path || pathname.startsWith(path + '/'),
+        id, label, path, icon: STORE_ICONS[id], active: pathname === path || (!isWorkspaceRootNav(workspace, path) && pathname.startsWith(path + '/')),
       }));
     }
     return BACK_OFFICE_NAV.filter(item => backOfficeAllowed(item, role, user)).map(item => ({
@@ -153,7 +157,7 @@ export default function AppShell({ workspace = 'backoffice' }) {
               const active = item.active;
               return <div key={item.id} className="mb-1">
                 {item.path || item.id === 'customers' || item.id === 'integrations' || item.id === 'help'
-                  ? <NavLink to={item.path || children[0]?.[1] || '#'} end={workspace === 'frontoffice' && item.path === '/frontoffice'} onClick={() => setMobileOpen(false)} title={collapsed ? item.label : undefined} className={({ isActive }) => [
+                  ? <NavLink to={item.path || children[0]?.[1] || '#'} end={isWorkspaceRootNav(workspace, item.path)} onClick={() => setMobileOpen(false)} title={collapsed ? item.label : undefined} className={({ isActive }) => [
                     'flex min-h-11 items-center gap-2 rounded-md px-2 text-[13px] transition-colors',
                     (isActive || active) ? 'bg-[var(--brand-soft)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]',
                     collapsed ? 'justify-center' : '',
