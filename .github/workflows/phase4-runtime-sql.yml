@@ -175,6 +175,7 @@ jobs:
     env:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       EXPECTED_PRODUCTION_HOST: ${{ vars.PHASE4_PRODUCTION_DB_HOST }}
+      EXPECTED_PRODUCTION_PROJECT_REF: ${{ vars.PHASE4_PRODUCTION_PROJECT_REF }}
       EXPECTED_PRODUCTION_DB: ${{ vars.PHASE4_PRODUCTION_DB_NAME }}
     steps:
       - name: Checkout
@@ -198,14 +199,15 @@ jobs:
             echo "::error::Repository secret SUPABASE_DB_URL is not configured."
             exit 1
           fi
-          if [ -z "${EXPECTED_PRODUCTION_HOST:-}" ] || [ -z "${EXPECTED_PRODUCTION_DB:-}" ]; then
-            echo "::error::Set PHASE4_PRODUCTION_DB_HOST and PHASE4_PRODUCTION_DB_NAME repository variables before using the protected check."
+          if [ -z "${EXPECTED_PRODUCTION_HOST:-}" ] || [ -z "${EXPECTED_PRODUCTION_PROJECT_REF:-}" ] || [ -z "${EXPECTED_PRODUCTION_DB:-}" ]; then
+            echo "::error::Set PHASE4_PRODUCTION_DB_HOST, PHASE4_PRODUCTION_PROJECT_REF and PHASE4_PRODUCTION_DB_NAME repository variables before using the protected check."
             exit 1
           fi
           case "$SUPABASE_DB_URL" in
             *"$EXPECTED_PRODUCTION_HOST"*) ;;
+            *"$EXPECTED_PRODUCTION_PROJECT_REF"*) ;;
             *)
-              echo "::error::Protected DB secret does not point to the approved production host."
+              echo "::error::Protected DB secret does not point to the approved production host or project."
               exit 1
               ;;
           esac
