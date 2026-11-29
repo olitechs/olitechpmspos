@@ -140,7 +140,7 @@ export default function KitchenDisplay() {
               <h2 className="text-base font-semibold text-[var(--text)]">Void and cancellation controls</h2>
               <p className="mt-1 text-sm text-[var(--text-muted)]">Review voided items, approvals and printer reprints.</p>
             </div>
-            <input value={voidFilter} onChange={e=>setVoidFilter(e.target.value)} placeholder="Search table, item or reason…" className="min-h-10 w-full max-w-xs rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none"/>
+            <input value={voidFilter} onChange={e=>setVoidFilter(e.target.value)} placeholder="Search table, item or reason…" className="min-h-10 w-full max-w-xs rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"/>
           </div>
           {voidError && <div className="mb-3 rounded-lg border border-[var(--danger)] bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger-text)]">{voidError}</div>}
           <div className="overflow-x-auto">
@@ -163,7 +163,7 @@ export default function KitchenDisplay() {
             </table>
           </div>
           {visibleVoids.length===0&&<div className="py-10 text-center text-sm text-[var(--text-muted)]">No voids found today.</div>}
-          {canApproveVoid && <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-4"><input value={signature} onChange={e=>setSignature(e.target.value)} placeholder="Manager name / approval signature" className="min-h-10 flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none"/><span className="text-xs text-[var(--text-muted)]">A manager signature is required before approval.</span></div>}
+          {canApproveVoid && <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-4"><input value={signature} onChange={e=>setSignature(e.target.value)} placeholder="Manager name / approval signature" className="min-h-10 flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"/><span className="text-xs text-[var(--text-muted)]">A manager signature is required before approval.</span></div>}
         </section>
       ) : (
         <>
@@ -219,7 +219,7 @@ export default function KitchenDisplay() {
             <h2 className="text-lg font-semibold text-[var(--text)]">Re-fire kitchen ticket</h2>
             <p className="mt-1 text-sm text-[var(--text-muted)]">This creates an audit event and prints the complete ticket again. It does not create a new sale.</p>
             {refireError && <div className="mt-3 rounded-lg border border-[var(--danger)] bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger-text)]">{refireError}</div>}
-            <textarea value={refireReason} onChange={e=>setRefireReason(e.target.value)} placeholder="Reason, e.g. printer jam or ticket lost" className="mt-4 min-h-24 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3 text-sm text-[var(--text)] outline-none" />
+            <textarea value={refireReason} onChange={e=>setRefireReason(e.target.value)} placeholder="Reason, e.g. printer jam or ticket lost" className="mt-4 min-h-24 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3 text-sm text-[var(--text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]" />
             <div className="mt-4 flex justify-end gap-2">
               <button onClick={()=>setRefireOrder(null)} disabled={refireBusy} className={secondaryButton}>Cancel</button>
               <button onClick={performRefire} disabled={refireBusy||!refireReason.trim()} className="rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-50">{refireBusy?'Re-firing…':'Authorize & Re-fire'}</button>
