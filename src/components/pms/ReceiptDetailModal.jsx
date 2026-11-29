@@ -33,7 +33,7 @@ export default function ReceiptDetailModal({ receipt, onClose }) {
       <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl shadow-2xl" style={{ background: SURFACE }}>
         <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4" style={{ background: SURFACE, borderBottom: `1px solid ${BORDER}` }}>
           <h2 className="text-base font-bold" style={{ color: NAVY }}>Receipt {document.displayReference}</h2>
-          <button onClick={onClose} className="p-2 rounded-lg" style={{ color: MUTED }}><X size={18} /></button>
+          <button type="button" onClick={onClose} aria-label="Close receipt detail" className="p-2 rounded-lg" style={{ color: MUTED }}><X size={18} /></button>
         </div>
         <div className="p-5 space-y-4">
           <div className="text-xs space-y-1" style={{ color: MUTED }}>
