@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 const migration = read('../migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql');
+const adrRevparCorrection = read('../migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql');
 const reportingService = read('../../src/services/reportingService.js');
 const storekeeperDashboardService = read('../../src/services/storekeeperDashboardService.js');
 const storesService = read('../../src/services/storesService.js');
@@ -63,6 +64,26 @@ test('corrected management RPC derives room and POS revenue from posted transact
   assert.match(voidBucket, /r\.status = 'voided'/);
   assert.match(voidBucket, /COALESCE\(r\.voided_at, r\.created_at\)/);
   assert.doesNotMatch(voidBucket, /r\.status = 'posted'/);
+});
+
+test('forward correction aligns ADR and RevPAR with authoritative folio room revenue', () => {
+  assert.match(adrRevparCorrection, /^-- Phase 4B forward-only correction/);
+  assert.match(adrRevparCorrection, /forward-only correction/i);
+  assert.match(adrRevparCorrection, /Apply after 20261127120000/);
+  assert.doesNotMatch(adrRevparCorrection, /\bDROP\s+TABLE\b|\bTRUNCATE\b|\bDELETE\s+FROM\b/i);
+  assert.match(adrRevparCorrection, /CREATE OR REPLACE FUNCTION public\.fn_phase4b_management_report\(/);
+  assert.match(adrRevparCorrection, /REVOKE ALL ON FUNCTION public\.fn_phase4b_management_report\(uuid, date, date\) FROM PUBLIC, anon/);
+  assert.match(adrRevparCorrection, /GRANT EXECUTE ON FUNCTION public\.fn_phase4b_management_report\(uuid, date, date\) TO authenticated/);
+  assert.match(adrRevparCorrection, /NOTIFY pgrst, 'reload schema'/);
+
+  for (const nights of ['occupied_room_nights', 'available_room_nights']) {
+    assert.match(adrRevparCorrection, new RegExp(`v_${nights} numeric := 0;`));
+    assert.match(adrRevparCorrection, new RegExp(`v_base -> 'hotel' ->> '${nights}'`));
+  }
+  assert.match(adrRevparCorrection, /'adr', CASE WHEN v_occupied_room_nights = 0 THEN 0 ELSE round\(v_room_folio \/ v_occupied_room_nights, 2\) END/);
+  assert.match(adrRevparCorrection, /'revpar', CASE WHEN v_available_room_nights = 0 THEN 0 ELSE round\(v_room_folio \/ v_available_room_nights, 2\) END/);
+  assert.doesNotMatch(adrRevparCorrection, /round\(v_room_revenue \/ v_occupied_room_nights/);
+  assert.doesNotMatch(adrRevparCorrection, /round\(v_room_revenue \/ v_available_room_nights/);
 });
 
 test('corrected management RPC masks valuation and exposes explicit reconciliation variances', () => {
