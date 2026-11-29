@@ -22,7 +22,7 @@ test('unfinished Employee Report is hidden from navigation but its route remains
   assert.doesNotMatch(nav, /Employee report|\/backoffice\/reports\/employees/);
   assert.match(routes, /path="reports\/employees"/);
   assert.match(routes, /Employee Report/);
-  assert.match(routes, /This report is not yet implemented as a dedicated reporting workflow/);
+  assert.doesNotMatch(routes, /This report is not yet implemented as a dedicated reporting workflow/);
 });
 
 test('POS no-shift warning is informational while the Shifts tab remains actionable', () => {
