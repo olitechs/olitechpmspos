@@ -20,6 +20,10 @@ test('workspace assignment grants only the workspace landing access, not granula
   assert.ok(auth.includes('return rule ? hasPermissionCode(user, rule[1]) : false;'));
 });
 
+test('front office dashboard uses the front office access permission', () => {
+  assert.ok(auth.includes("[/^\\/frontoffice\\/dashboard(?:\\/|$)/, 'front_office.access']"));
+});
+
 test('sign-in redirects employees to the first workspace they are authorised to use', () => {
   assert.ok(routes.includes('const allowed=MAIN_NAV.find(item=>canUseApp(user,item.id))'));
   assert.ok(routes.includes('return allowed?<Navigate to={allowed.path} replace/>:<PendingApproval/>;'));
