@@ -17,7 +17,7 @@ const TABS = [
   { id: 'tables', label: 'Tables', description: 'Floor zones and table design', icon: Table2, roles: ['hotel_admin', 'super_admin', 'fb_manager'] },
   { id: 'receipts', label: 'Receipts', description: 'Receipt header, footer and branding', icon: ReceiptText, roles: ['hotel_admin', 'super_admin', 'fb_manager', 'cashier'] },
   { id: 'menu', label: 'Menu', description: 'POS menu and product catalogue', icon: Utensils, roles: ['hotel_admin', 'super_admin', 'fb_manager'] },
-  { id: 'sales', label: 'Sales summary', description: 'Sales and stock-control reporting', icon: ChartNoAxesCombined, roles: ['hotel_admin', 'super_admin', 'fb_manager', 'accountant', 'auditor'] },
+  { id: 'sales', label: 'Sales summary', icon: ChartNoAxesCombined, roles: ['hotel_admin', 'super_admin', 'fb_manager', 'accountant', 'auditor'] },
   { id: 'shift', label: 'Shift policy', description: 'Cash variance tolerance for closing a shift', icon: Wallet, roles: ['hotel_admin', 'super_admin', 'fb_manager'] },
   { id: 'access', label: 'Access PIN', description: 'Manage the property POS entry code', icon: KeyRound, roles: ['hotel_admin', 'super_admin', 'owner', 'admin'] },
 ];
@@ -51,7 +51,7 @@ export default function POSSettings({ user, onClose }) {
       </nav>
       <main className="min-h-0 flex-1 overflow-y-auto">
         {!hasPosAccess ? <div className="m-5 flex max-w-xl gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5"><ShieldAlert className="shrink-0 text-[var(--text-muted)]"/><div><h2 className="font-bold">POS access required</h2><p className="mt-1 text-sm text-[var(--text-muted)]">Your account does not have POS module access for this property.</p></div></div> : !selectedTab ? <div className="m-5 flex max-w-xl gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5"><ShieldAlert className="shrink-0 text-[var(--text-muted)]"/><div><h2 className="font-bold">No settings permissions</h2><p className="mt-1 text-sm text-[var(--text-muted)]">Your assigned role does not have access to these POS settings. Contact your property administrator if you need access.</p></div></div> : <>
-          <div className="border-b border-[var(--border)] px-5 py-4"><h2 className="text-base font-bold">{selectedTab.label}</h2><p className="mt-1 text-sm text-[var(--text-muted)]">{selectedTab.description}</p></div>
+          <div className="border-b border-[var(--border)] px-5 py-4"><h2 className="text-base font-bold">{selectedTab.label}</h2>{selectedTab.description && <p className="mt-1 text-sm text-[var(--text-muted)]">{selectedTab.description}</p>}</div>
           <div className="min-h-0 p-3 md:p-5">
             <ErrorBoundary label={selectedTab.label + ' settings'}>
               {activeTab === 'printers' && <PrintersTab />}
