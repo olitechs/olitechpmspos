@@ -104,7 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      PHASE4_STAGING_DB_URL: ${{ secrets.PHASE4_STAGING_DB_URL }}
       EXPECTED_STAGING_HOST: ${{ vars.PHASE4_STAGING_DB_HOST }}
       EXPECTED_STAGING_DB: ${{ vars.PHASE4_STAGING_DB_NAME }}
     steps:
@@ -122,27 +122,27 @@ jobs:
       - name: Refuse unapproved targets and read the protected catalog
         run: |
           set -euo pipefail
-          if [ -z "${SUPABASE_DB_URL:-}" ]; then
-            echo "::error::Repository secret SUPABASE_DB_URL is not configured."
+          if [ -z "${PHASE4_STAGING_DB_URL:-}" ]; then
+            echo "::error::Repository secret PHASE4_STAGING_DB_URL is not configured."
             exit 1
           fi
           if [ -z "${EXPECTED_STAGING_HOST:-}" ] || [ -z "${EXPECTED_STAGING_DB:-}" ]; then
             echo "::error::Set PHASE4_STAGING_DB_HOST and PHASE4_STAGING_DB_NAME repository variables before using the protected check."
             exit 1
           fi
-          case "$SUPABASE_DB_URL" in
+          case "$PHASE4_STAGING_DB_URL" in
             *"$EXPECTED_STAGING_HOST"*) ;;
             *)
               echo "::error::Protected DB secret does not point to the approved staging host."
               exit 1
               ;;
           esac
-          actual_db="$(psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c 'select current_database()')"
+          actual_db="$(psql "$PHASE4_STAGING_DB_URL" -At -v ON_ERROR_STOP=1 -c 'select current_database()')"
           if [ "$actual_db" != "$EXPECTED_STAGING_DB" ]; then
             echo "::error::Protected DB target is not the approved staging database."
             exit 1
           fi
-          result="$(psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 <<'SQL'
+          result="$(psql "$PHASE4_STAGING_DB_URL" -At -v ON_ERROR_STOP=1 <<'SQL'
           select bool_and(ok)
           from (
             select to_regprocedure('public.fn_run_night_audit(uuid,text)') is not null as ok
