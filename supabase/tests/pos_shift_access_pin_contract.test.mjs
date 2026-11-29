@@ -40,10 +40,13 @@ test('opening a POS shift requires a positive starting cash float', () => {
   assert.match(shiftSql, /starting cash float greater than zero is required/i);
 });
 
-test('close-shift approval controls use the defined manager permission flag', () => {
+test('close-shift authority stays with the server-enforced manager policy', () => {
   const closeShiftUi = readFileSync(new URL('../../src/components/pos/CloseShiftModal.jsx', import.meta.url), 'utf8');
-  assert.match(closeShiftUi, /canApproveWithoutStaffPin/);
+  assert.doesNotMatch(closeShiftUi, /canApproveWithoutStaffPin/);
   assert.doesNotMatch(closeShiftUi, /canApproveAsPropertyAdmin/);
+  assert.doesNotMatch(closeShiftUi, /verifyStaffPin|ManagerAuthorizationScreen/);
+  assert.match(closeShiftUi, /shiftService\.closeShift\(\{shiftId:shift\.id,countedCash:Number\(counted\|\|0\),notes\}\)/);
+  assert.match(closeShiftUi, /A variance above \{formatKes\(varianceThreshold\)\} must be closed by a manager account\./);
 });
 
 test('POS PIN reset is routed to an admin-only page with first-time creation copy', () => {
