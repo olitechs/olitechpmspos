@@ -66,27 +66,27 @@ function InventoryInner() {
 
 					<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Item name *</label>
 					<input value={name} onChange={(e) => setName(e.target.value)}
-						className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none"
+						className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 						style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }} />
 
 					<div className="grid grid-cols-2 gap-3 mb-3">
 						<div>
 							<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Unit</label>
 							<input value={unit} onChange={(e) => setUnit(e.target.value)}
-								className="w-full px-3 py-2.5 rounded-lg text-sm outline-none"
+								className="w-full px-3 py-2.5 rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 								style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }} />
 						</div>
 						<div>
 							<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Starting qty</label>
 							<input type="number" value={quantity} onChange={(e) => setQuantity(e.target.value)}
-								className="w-full px-3 py-2.5 rounded-lg text-sm outline-none"
+								className="w-full px-3 py-2.5 rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 								style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }} />
 						</div>
 					</div>
 
 					<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Low-stock alert below</label>
 					<input type="number" value={threshold} onChange={(e) => setThreshold(e.target.value)}
-						className="w-full px-3 py-2.5 rounded-lg mb-4 text-sm outline-none"
+						className="w-full px-3 py-2.5 rounded-lg mb-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 						style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }} />
 
 					{error && <div className="text-xs mb-3" style={{ color: DESTRUCTIVE }}>{error}</div>}
