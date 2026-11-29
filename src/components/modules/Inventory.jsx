@@ -22,7 +22,7 @@ function InventoryInner() {
 		if (!propertyId) return;
 		setLoading(true);
 		inventoryService
-			.listItems(propertyId)
+			.listProducts(propertyId)
 			.then(setItems)
 			.catch((err) => setError(err.message))
 			.finally(() => setLoading(false));
@@ -38,7 +38,7 @@ function InventoryInner() {
 			return;
 		}
 		try {
-			await inventoryService.createItem({ propertyId, name, unit, quantity: Number(quantity) || 0, lowStockThreshold: Number(threshold) || 5 });
+			await inventoryService.createProduct({ property_id: propertyId, name, unit, current_stock: Number(quantity) || 0, min_stock: Number(threshold) || 5 });
 			setName(''); setUnit('pcs'); setQuantity(0); setThreshold(5); setError('');
 			load();
 		} catch (err) {
@@ -48,7 +48,7 @@ function InventoryInner() {
 
 	const adjust = async (item, delta) => {
 		try {
-			await inventoryService.adjustStock(item.id, delta, delta > 0 ? 'Manual restock' : 'Manual deduction');
+			await inventoryService.postAdjustment({ propertyId, productId: item.id, changeQty: delta, reason: delta > 0 ? 'Manual restock' : 'Manual deduction' });
 			load();
 		} catch (err) {
 			setError(err.message);
@@ -96,7 +96,7 @@ function InventoryInner() {
 					</button>
 
 		<p className="text-xs mt-3" style={{ color: MUTED }}>
-			Finalized POS sales deduct linked products and active recipe ingredients from the Stores ledger. This legacy stock list is separate and remains manual; manage POS-linked products in <Link className="font-bold underline" to="/backoffice/items/list">Store / Products</Link>.
+			Finalized POS sales deduct linked products and active recipe ingredients from the Stores ledger. This stock list reads the same ledger and records manual adjustments there; manage POS-linked products in <Link className="font-bold underline" to="/backoffice/items/list">Store / Products</Link>.
 		</p>
 				</div>
 
@@ -107,7 +107,7 @@ function InventoryInner() {
 					{loading && <div className="px-4 py-6 text-center text-sm" style={{ color: MUTED }}>Loading…</div>}
 					{!loading && items.length === 0 && <div className="px-4 py-6 text-center text-sm" style={{ color: MUTED }}>No inventory items yet.</div>}
 					{items.map((item) => {
-						const low = Number(item.quantity) <= Number(item.low_stock_threshold);
+						const low = Number(item.current_stock) <= Number(item.min_stock);
 						return (
 							<div key={item.id} className="px-4 py-3 flex items-center gap-3" style={{ borderBottom: `1px solid ${BORDER}` }}>
 								<div className="min-w-0 flex-1">
@@ -116,7 +116,7 @@ function InventoryInner() {
 										{low && <AlertTriangle size={12} style={{ color: DESTRUCTIVE }} aria-label="Low stock" />}
 									</div>
 									<div className="text-xs" style={{ color: low ? DESTRUCTIVE : MUTED }}>
-										{item.quantity} {item.unit} {low ? '· low stock' : ''}
+										{item.current_stock} {item.unit} · alert below {item.min_stock}{low ? ' · low stock' : ''}
 									</div>
 								</div>
 								<div className="flex items-center gap-1">
