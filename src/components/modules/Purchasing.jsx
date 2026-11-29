@@ -92,7 +92,7 @@ export default function Purchasing() {
         </div>
         <div className="mt-4 pt-3 flex justify-between font-black text-sm" style={{borderTop:`1px solid ${BORDER}`}}><span>Total</span><span>{total.toFixed(2)}</span></div>
         {error&&<div className="mt-3 text-xs font-semibold text-[var(--danger-text)]">{error}</div>}
-        <button onClick={createOrder} className="w-full mt-4 py-3 rounded-xl font-black text-sm" style={{background:TEXT,color:'white'}}>Create Purchase Order</button>
+        <button onClick={createOrder} className="w-full mt-4 py-3 rounded-xl font-black text-sm" style={{background:TEXT,color:'var(--on-primary)'}}>Create Purchase Order</button>
       </section>
       <section className="xl:col-span-2 rounded-2xl overflow-hidden" style={{background:SURFACE,border:`1px solid ${BORDER}`}}>
         <div className="px-4 py-3 flex items-center justify-between" style={{borderBottom:`1px solid ${BORDER}`}}><div><h2 className="text-sm font-black uppercase tracking-widest">Purchase Orders</h2><p className="text-xs mt-1" style={{color:MUTED}}>Ordered items remain out of stock until receiving.</p></div><Truck size={18}/></div>
