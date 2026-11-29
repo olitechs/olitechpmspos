@@ -162,7 +162,7 @@ jobs:
               from pg_proc p
               join pg_namespace n on n.oid = p.pronamespace
              where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb, p_source text'
+               and pg_catalog.oidvectortypes(p.proargtypes) = 'uuid, uuid, jsonb, text'
              limit 1;
             select pg_get_function_identity_arguments(p.oid)
               into fn_night_audit
@@ -349,7 +349,7 @@ jobs:
               from pg_proc p
               join pg_namespace n on n.oid = p.pronamespace
              where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb, p_source text'
+               and pg_catalog.oidvectortypes(p.proargtypes) = 'uuid, uuid, jsonb, text'
              limit 1;
             select pg_get_function_identity_arguments(p.oid)
               into fn_night_audit
