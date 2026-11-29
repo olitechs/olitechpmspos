@@ -1,0 +1,165 @@
+name: Phase 4 runtime SQL verification
+
+# All behavioral SQL runs against a disposable GitHub Actions PostgreSQL service.
+# The optional protected-secret job is read-only and refuses any target that is
+# not the explicitly approved staging host and database. Production is never used.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql'
+      - 'supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql'
+      - 'supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql'
+      - 'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql'
+      - 'supabase/tests/fixtures/phase4_runtime_base.sql'
+      - 'supabase/tests/phase4_runtime_assertions.sql'
+      - 'supabase/tests/phase4_runtime_verification_contract.test.mjs'
+      - 'package.json'
+      - '.github/workflows/phase4-runtime-sql.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql'
+      - 'supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql'
+      - 'supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql'
+      - 'supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql'
+      - 'supabase/tests/fixtures/phase4_runtime_base.sql'
+      - 'supabase/tests/phase4_runtime_assertions.sql'
+      - 'supabase/tests/phase4_runtime_verification_contract.test.mjs'
+      - 'package.json'
+      - '.github/workflows/phase4-runtime-sql.yml'
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type VERIFY-STAGING to run the read-only protected catalog check'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  phase4-sql-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: phase4_runtime_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d phase4_runtime_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: phase4_runtime_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Build disposable Phase 4 fixture
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/fixtures/phase4_runtime_base.sql
+
+      - name: Apply Phase 4B reporting and reconciliation migration
+        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261127120000_phase4b_reporting_permission_and_reconciliation.sql
+
+      - name: Apply ADR and RevPAR forward correction
+        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261129100000_phase4b_adr_revpar_revenue_alignment.sql
+
+      - name: Apply channel ingestion authorization restoration
+        run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261115044500_restore_channel_sync_rpc_functions.sql
+
+      - name: Extract and apply the migrated night audit function
+        run: |
+          set -euo pipefail
+          awk '
+            /^CREATE OR REPLACE FUNCTION public\.fn_run_night_audit\(p_property_id uuid, p_notes text/ { capture = 1 }
+            capture { print }
+            capture && /^\$function\$;/ { exit }
+          ' supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql > "$RUNNER_TEMP/phase4_night_audit.sql"
+          test -s "$RUNNER_TEMP/phase4_night_audit.sql"
+          psql -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/phase4_night_audit.sql"
+
+      - name: Verify night audit, reconciliation, void exclusion and channel authorization
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/phase4_runtime_assertions.sql
+
+  protected-staging-catalog:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: phase4-sql-runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      EXPECTED_STAGING_HOST: ${{ vars.PHASE4_STAGING_DB_HOST }}
+      EXPECTED_STAGING_DB: ${{ vars.PHASE4_STAGING_DB_NAME }}
+    steps:
+      - name: Require typed staging confirmation
+        if: ${{ inputs.confirm != 'VERIFY-STAGING' }}
+        run: |
+          echo "::error::Confirmation input must be exactly VERIFY-STAGING."
+          exit 1
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Refuse unapproved targets and read the protected catalog
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::Repository secret SUPABASE_DB_URL is not configured."
+            exit 1
+          fi
+          if [ -z "${EXPECTED_STAGING_HOST:-}" ] || [ -z "${EXPECTED_STAGING_DB:-}" ]; then
+            echo "::error::Set PHASE4_STAGING_DB_HOST and PHASE4_STAGING_DB_NAME repository variables before using the protected check."
+            exit 1
+          fi
+          case "$SUPABASE_DB_URL" in
+            *"$EXPECTED_STAGING_HOST"*) ;;
+            *)
+              echo "::error::Protected DB secret does not point to the approved staging host."
+              exit 1
+              ;;
+          esac
+          actual_db="$(psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c 'select current_database()')"
+          if [ "$actual_db" != "$EXPECTED_STAGING_DB" ]; then
+            echo "::error::Protected DB target is not the approved staging database."
+            exit 1
+          fi
+          result="$(psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 <<'SQL'
+select bool_and(ok)
+from (
+  select to_regprocedure('public.fn_run_night_audit(uuid,text)') is not null as ok
+  union all select to_regprocedure('public.fn_phase4b_management_report(uuid,date,date)') is not null
+  union all select to_regprocedure('public.fn_phase4b_reconciliation_report(uuid,date,date)') is not null
+  union all select to_regprocedure('public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)') is not null
+  union all select not has_function_privilege(
+    'anon', 'public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)', 'EXECUTE'
+  )
+  union all select has_function_privilege(
+    'service_role', 'public.fn_receive_channel_reservation(uuid,uuid,text,text,jsonb)', 'EXECUTE'
+  )
+) checks;
+SQL
+)"
+          if [ "$result" != 't' ]; then
+            echo "::error::Protected staging catalog is missing a Phase 4 authority signature or grant."
+            exit 1
+          fi
+          echo "Protected staging catalog check passed (read only)."
