@@ -33,7 +33,7 @@ export default function TopBar({ moduleLabel, activeTable }) {
         </div>
         <div className="hidden w-64 shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2 md:flex lg:w-80">
           <Search size={15} className="shrink-0 text-[var(--text-muted)]" />
-          <input type="text" placeholder="Search tables, guests, orders…" className="min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]" />
+          <input type="text" placeholder="Search tables, guests, orders…" className="min-w-0 flex-1 border-0 bg-transparent text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus-visible:ring-2 focus-visible:ring-[var(--focus)]" />
         </div>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
