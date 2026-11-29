@@ -141,9 +141,24 @@ CREATE TABLE public.reservations (
   property_id uuid NOT NULL,
   room_id uuid,
   status text NOT NULL DEFAULT 'confirmed',
+  guest_name text,
   rate numeric NOT NULL DEFAULT 0,
   arrival date NOT NULL,
   departure date NOT NULL
+);
+
+CREATE TABLE public.laundry_orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  property_id uuid NOT NULL,
+  reservation_id uuid NOT NULL,
+  room_id uuid,
+  guest_name text,
+  items jsonb NOT NULL DEFAULT '[]'::jsonb,
+  total numeric(14,2) NOT NULL DEFAULT 0,
+  notes text,
+  status text NOT NULL DEFAULT 'pending',
+  created_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE public.folio_charges (
