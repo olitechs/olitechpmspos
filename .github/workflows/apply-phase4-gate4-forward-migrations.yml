@@ -56,19 +56,24 @@ jobs:
             exit 1
           fi
 
-      - name: Verify production database target
+      - name: Install PostgreSQL client and verify production database target
         run: |
-          db_host="$(node -e "const u=new URL(process.env.SUPABASE_DB_URL); process.stdout.write(u.hostname)" 2>/dev/null || true)"
-          db_name="$(node -e "const u=new URL(process.env.SUPABASE_DB_URL); process.stdout.write(decodeURIComponent(u.pathname).replace(/^\//,''))" 2>/dev/null || true)"
-          if [ "$db_host" != "$EXPECTED_PRODUCTION_HOST" ]; then
-            echo "::error::SUPABASE_DB_URL host does not match the production host variable."
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          case "$SUPABASE_DB_URL" in
+            *"$EXPECTED_PRODUCTION_HOST"*|*"$EXPECTED_PRODUCTION_PROJECT_REF"*) ;;
+            *)
+              echo "::error::Protected DB secret does not point to the approved production host or project."
+              exit 1
+              ;;
+          esac
+          actual_db="$(PGOPTIONS='-c default_transaction_read_only=on' psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c 'select current_database()')"
+          if [ "$actual_db" != "$EXPECTED_PRODUCTION_DB" ]; then
+            echo "::error::Protected DB target is not the approved production database."
             exit 1
           fi
-          if [ "$db_name" != "$EXPECTED_PRODUCTION_DB" ]; then
-            echo "::error::SUPABASE_DB_URL database does not match the production database variable."
-            exit 1
-          fi
-          echo "Production database target guarded: $db_host/$db_name"
+          echo "Production database target guarded: $actual_db"
 
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
