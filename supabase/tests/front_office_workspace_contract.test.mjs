@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const app = readFileSync(new URL('../../src/routes/AppRoutes.jsx', import.meta.url), 'utf8');
+const laundryMigration = readFileSync(new URL('../../supabase/migrations/20261129110000_forward_laundry_folio_rpc_repository_convergence.sql', import.meta.url), 'utf8');
+const governanceBaseline = readFileSync(new URL('../../docs/audit/PHASE4_GOVERNANCE_BASELINE.md', import.meta.url), 'utf8');
 const read = (name) => readFileSync(new URL('../../src/pages/' + name + '.jsx', import.meta.url), 'utf8');
 const pages = {
   assistance: read('FrontOfficeAssistance'), configuration: read('FrontOfficeConfiguration'),
@@ -32,6 +34,21 @@ test('laundry and minibar post through existing atomic database workflows', () =
   for (const value of ['fn_post_minibar_consumption', "from('products')", "from('folio_charges')", "status','checked-in"]) assert.ok(pages.minibar.includes(value), value);
   assert.ok(!pages.minibar.includes("from('products').update("));
   assert.ok(!pages.minibar.includes("from('folio_charges').insert("));
+});
+
+test('laundry folio RPC has forward-only migration evidence matching production', () => {
+  assert.match(laundryMigration, /^-- Forward-only repository convergence/);
+  assert.match(laundryMigration, /CREATE OR REPLACE FUNCTION public\.fn_create_laundry_order_with_folio\(/);
+  assert.match(laundryMigration, /SECURITY DEFINER/);
+  assert.match(laundryMigration, /SET search_path = public, pg_temp/);
+  assert.match(laundryMigration, /v_res\.status::text <> 'checked-in'/);
+  assert.ok(laundryMigration.includes("    'other',"), 'laundry must post a source=other folio charge');
+  assert.match(laundryMigration, /REVOKE ALL ON FUNCTION public\.fn_create_laundry_order_with_folio\(uuid, uuid, jsonb, text\)\s+FROM PUBLIC, anon/);
+  assert.match(laundryMigration, /GRANT EXECUTE ON FUNCTION public\.fn_create_laundry_order_with_folio\(uuid, uuid, jsonb, text\)\s+TO authenticated, service_role/);
+  assert.match(governanceBaseline, /fn_create_laundry_order_with_folio\(uuid,uuid,jsonb,text\)/);
+  assert.match(governanceBaseline, /20261112165032/);
+  assert.match(governanceBaseline, /anon_execute=f/);
+  assert.match(governanceBaseline, /authenticated_execute=t/);
 });
 
 test('maintenance uses the existing maintenance service and safe room workflow', () => {
