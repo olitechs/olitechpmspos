@@ -142,6 +142,7 @@ const PATH_PERMISSION_RULES = [
   [/^\/backoffice\/customers(?:\/|$)/, 'back_office.access'],
   [/^\/backoffice\/integrations(?:\/|$)/, 'back_office.settings.manage'],
   [/^\/frontoffice\/?$/, 'front_office.access'],
+  [/^\/frontoffice\/dashboard(?:\/|$)/, 'front_office.access'],
   [/^\/frontoffice\/(?:room-planner|rooms|housekeeping|channels|manuals|assistance)(?:\/|$)/, 'front_office.access'],
   [/^\/frontoffice\/(?:structure|configuration|tags)(?:\/|$)/, 'back_office.settings.manage'],
   [/^\/frontoffice\/statistics(?:\/|$)/, 'back_office.reports.view'],
