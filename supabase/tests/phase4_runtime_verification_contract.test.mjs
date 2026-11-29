@@ -27,7 +27,7 @@ test('protected catalog check is manual, read-only and refuses unapproved target
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /VERIFY-STAGING/);
   assert.match(workflow, /protected-staging-catalog:/);
-  assert.match(workflow, /SUPABASE_DB_URL: \$\{\{ secrets\.SUPABASE_DB_URL \}\}/);
+  assert.match(workflow, /PHASE4_STAGING_DB_URL: \$\{\{ secrets\.PHASE4_STAGING_DB_URL \}\}/);
   assert.match(workflow, /EXPECTED_STAGING_HOST: \$\{\{ vars\.PHASE4_STAGING_DB_HOST \}\}/);
   assert.match(workflow, /EXPECTED_STAGING_DB: \$\{\{ vars\.PHASE4_STAGING_DB_NAME \}\}/);
   assert.match(workflow, /Refuse unapproved targets and read the protected catalog/);
@@ -36,7 +36,7 @@ test('protected catalog check is manual, read-only and refuses unapproved target
 
   const protectedPsqlLines = workflow
     .split('\n')
-    .filter((line) => line.includes('psql "$SUPABASE_DB_URL"'));
+    .filter((line) => line.includes('psql "$PHASE4_STAGING_DB_URL"'));
   assert.ok(protectedPsqlLines.length >= 2, 'expected protected catalog psql calls');
   assert.ok(
     protectedPsqlLines.every((line) => /-At|-c 'select/.test(line)),
