@@ -18,7 +18,7 @@ const TABS = [
   { id: 'receipts', label: 'Receipts', description: 'Receipt header, footer and branding', icon: ReceiptText, roles: ['hotel_admin', 'super_admin', 'fb_manager', 'cashier'] },
   { id: 'menu', label: 'Menu', description: 'POS menu and product catalogue', icon: Utensils, roles: ['hotel_admin', 'super_admin', 'fb_manager'] },
   { id: 'sales', label: 'Sales summary', icon: ChartNoAxesCombined, roles: ['hotel_admin', 'super_admin', 'fb_manager', 'accountant', 'auditor'] },
-  { id: 'shift', label: 'Shift policy', description: 'Cash variance tolerance for closing a shift', icon: Wallet, roles: ['hotel_admin', 'super_admin', 'fb_manager'] },
+  { id: 'shift', label: 'Shift policy', description: 'Server-enforced shift closing policy (legacy threshold is informational)', icon: Wallet, roles: ['hotel_admin', 'super_admin', 'fb_manager'] },
   { id: 'access', label: 'Access PIN', description: 'Manage the property POS entry code', icon: KeyRound, roles: ['hotel_admin', 'super_admin', 'owner', 'admin'] },
 ];
 
