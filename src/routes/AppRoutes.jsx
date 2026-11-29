@@ -148,7 +148,7 @@ function ProtectedRoute({app,children}){const {user,isLoadingAuth,isLoadingPubli
 if(isSubscriptionLockout(user)){return isRenewalPath(window.location.pathname)?<SubscriptionBillingOnlyScreen/>:<SubscriptionSuspendedScreen/>;}
 if(!canUseApp(user,app)){const allowed=MAIN_NAV.find(item=>canUseApp(user,item.id));return allowed?<Navigate to={allowed.path} replace/>:<PendingApproval/>;}if(!canAccessPath(user,window.location.pathname))return <Navigate to={'/'+app} replace/>;const property=user?.property;const full=property?.status==='active'&&property?.package&&property.package!=='none';if(!full)return <PendingApproval/>;return children||<Outlet/>;}
 function BackOfficeStorePage({tab="overview"}){return <Store initialTab={tab}/>;}
-function BackOfficeReportPage({kind}){if(kind==="sales")return <Reports/>;if(kind==="inventory")return <InventoryReports/>;return <ModuleStatusPage title={kind==="employees"?"Employee Report":"Reports"} description="This report is not yet implemented as a dedicated reporting workflow. Open Timecards for attendance records." module={kind || "reports"} back="/backoffice"/>;}
+function BackOfficeReportPage({kind}){if(kind==="sales")return <Reports/>;if(kind==="inventory")return <InventoryReports/>;return <ModuleStatusPage title={kind==="employees"?"Employee Report":"Reports"} module={kind || "reports"} back="/backoffice"/>;}
 function BackOfficeSettingsPage(){
   const { slug = '' } = useParams();
   if(slug==='receipt') return <ReceiptSettings/>;
