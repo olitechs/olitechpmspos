@@ -71,7 +71,6 @@ export default function HelpCentre() {
           <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)]"><ClipboardList size={18}/></div>
           <h3 className="text-sm font-semibold text-[var(--text)]">Need more help?</h3>
           <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">If these guides do not solve your issue, contact your property administrator and include the module, what you were trying to do and any error message.</p>
-          <p className="mt-3 rounded-lg bg-[var(--surface-2)] p-3 text-xs leading-5 text-[var(--text-muted)]">In-app support tickets and live chat are being prepared. This page does not yet submit a ticket or send chat messages.</p>
         </div>
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
           <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--brand-soft)] text-[var(--brand-primary)]"><MessageCircle size={18}/></div>
