@@ -90,7 +90,7 @@ jobs:
           awk '
             /^CREATE OR REPLACE FUNCTION public\.fn_run_night_audit\(p_property_id uuid, p_notes text/ { capture = 1 }
             capture { print }
-            capture && /^\$function\$;/ { exit }
+            capture && /^\$function\$$/ { getline; print; exit }
           ' supabase/migrations/20261117133000_gate_workspace_rpc_actions_with_employee_permissions.sql > "$RUNNER_TEMP/phase4_night_audit.sql"
           test -s "$RUNNER_TEMP/phase4_night_audit.sql"
           psql -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/phase4_night_audit.sql"
