@@ -81,8 +81,8 @@ export default function FrontOfficeShell() {
 
   const sidebar = <aside className={[
     'fixed inset-y-0 left-0 z-[var(--z-overlay)] flex h-full min-h-0 w-[min(86vw,300px)] flex-col border-r border-[var(--border)] bg-[var(--sidebar)] text-[var(--text)] transition-[width,transform] duration-150',
-    'min-[1100px]:static min-[1100px]:z-auto min-[1100px]:shrink-0 min-[1100px]:translate-x-0',
-    drawer ? 'translate-x-0' : '-translate-x-full',
+    'min-[1100px]:static min-[1100px]:visible min-[1100px]:z-auto min-[1100px]:shrink-0 min-[1100px]:translate-x-0',
+    drawer ? 'visible translate-x-0' : 'invisible -translate-x-full',
     collapsed ? 'min-[1100px]:w-[68px]' : 'min-[1100px]:w-[220px]',
   ].join(' ')}>
     <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3">
