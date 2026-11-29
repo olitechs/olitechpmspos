@@ -54,6 +54,9 @@ const storePage = readFileSync(new URL('../../src/pages/Store.jsx', import.meta.
 const inventoryOperations = readFileSync(new URL('../../src/components/modules/InventoryOperations.jsx', import.meta.url), 'utf8');
 const inventoryReports = readFileSync(new URL('../../src/components/modules/InventoryReports.jsx', import.meta.url), 'utf8');
 const purchasing = readFileSync(new URL('../../src/components/modules/Purchasing.jsx', import.meta.url), 'utf8');
+const staffAdmin = readFileSync(new URL('../../src/components/admin/StaffAdmin.jsx', import.meta.url), 'utf8');
+const guestList = readFileSync(new URL('../../src/components/modules/GuestList.jsx', import.meta.url), 'utf8');
+const settingsPanel = readFileSync(new URL('../../src/components/modules/SettingsPanel.jsx', import.meta.url), 'utf8');
 const reports = readFileSync(new URL('../../src/components/modules/Reports.jsx', import.meta.url), 'utf8');
 const channelManager = readFileSync(new URL('../../src/components/modules/ChannelManager.jsx', import.meta.url), 'utf8');
 const distributionOps = readFileSync(new URL('../../src/components/modules/DistributionOps.jsx', import.meta.url), 'utf8');
@@ -144,6 +147,17 @@ test('theme foundation defines exact light-only OliTechs navy/blue brand, paymen
   for (const token of ['--surface', '--surface-2', '--border', '--text', '--muted', '--focus']) {
     assert.match(theme, new RegExp(token + ':'));
   }
+});
+
+test('inline token styles avoid malformed alpha suffixes and literal white', () => {
+  for (const source of [staffAdmin, guestList, settingsPanel, purchasing]) {
+    assert.doesNotMatch(source, /\$\{[A-Z][A-Z0-9_]*\}[0-9a-fA-F]{2}\b/);
+    assert.doesNotMatch(source, /(?:color|background)\s*:\s*['"]?(?:black|white)\b/i);
+  }
+  assert.match(staffAdmin, /background:\s*['"]var\(--brand-blue-soft\)['"]/);
+  assert.match(guestList, /background:\s*['"]var\(--brand-blue-soft\)['"]/);
+  assert.match(settingsPanel, /background:\s*['"]var\(--primary-soft\)['"]/);
+  assert.match(purchasing, /color:\s*['"]var\(--on-primary\)['"]/);
 });
 
 test('light-only theme maps every major surface and foreground through semantic variables', () => {
