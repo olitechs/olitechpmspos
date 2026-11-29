@@ -15,6 +15,7 @@ export default function ShiftReceiptHistory({ propertyId, currentShift }) {
   const [closedShifts, setClosedShifts] = useState([]);
   const [shiftId, setShiftId] = useState(currentShift?.id || '');
   const [receipts, setReceipts] = useState([]);
+  const [receiptsMeta, setReceiptsMeta] = useState({ truncated: false, cap: 500 });
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -42,17 +43,19 @@ export default function ShiftReceiptHistory({ propertyId, currentShift }) {
   useEffect(() => {
     if (!propertyId || !shiftId) {
       setReceipts([]);
+      setReceiptsMeta({ truncated: false, cap: 500 });
       setSelected(null);
       return undefined;
     }
     let cancelled = false;
     setLoading(true);
     setError('');
-    shiftService.getShiftReceipts(propertyId, shiftId)
-      .then((rows) => {
+    shiftService.getShiftReceiptsWithMeta(propertyId, shiftId)
+      .then((page) => {
         if (cancelled) return;
-        setReceipts(rows);
-        setSelected((old) => old ? rows.find((row) => row.id === old.id) || null : null);
+        setReceipts(page.rows);
+        setReceiptsMeta({ truncated: page.truncated, cap: page.cap });
+        setSelected((old) => old ? page.rows.find((row) => row.id === old.id) || null : null);
       })
       .catch((err) => { if (!cancelled) setError(err.message || 'Unable to load receipts for this shift.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -153,9 +156,10 @@ export default function ShiftReceiptHistory({ propertyId, currentShift }) {
       setRefundAmount('');
       setRefundReason('');
       setRefundMethod('');
-      const rows = await shiftService.getShiftReceipts(propertyId, shiftId);
-      setReceipts(rows);
-      setSelected(rows.find((row) => row.id === selected.id) || null);
+      const page = await shiftService.getShiftReceiptsWithMeta(propertyId, shiftId);
+      setReceipts(page.rows);
+      setReceiptsMeta({ truncated: page.truncated, cap: page.cap });
+      setSelected(page.rows.find((row) => row.id === selected.id) || null);
     } catch (err) {
       toast.error(err.message || 'Unable to process refund.');
     } finally {
@@ -168,9 +172,10 @@ export default function ShiftReceiptHistory({ propertyId, currentShift }) {
     try {
       await pmsService.approveCashierAdjustment({ adjustmentId, approve, reason: null });
       toast.success(approve ? 'Refund approved and posted.' : 'Refund request rejected.');
-      const rows = await shiftService.getShiftReceipts(propertyId, shiftId);
-      setReceipts(rows);
-      setSelected(rows.find((row) => row.id === selected?.id) || null);
+      const page = await shiftService.getShiftReceiptsWithMeta(propertyId, shiftId);
+      setReceipts(page.rows);
+      setReceiptsMeta({ truncated: page.truncated, cap: page.cap });
+      setSelected(page.rows.find((row) => row.id === selected?.id) || null);
     } catch (err) {
       toast.error(err.message || 'Manager decision could not be recorded.');
     } finally {
@@ -208,6 +213,7 @@ export default function ShiftReceiptHistory({ propertyId, currentShift }) {
         {selectedShift.status === 'closed' ? 'Closed' : 'Active'} shift · Opened {dateTime(selectedShift.opened_at)} {selectedShift.closed_at ? '· Closed ' + dateTime(selectedShift.closed_at) : ''}
       </div>}
       {error && <p role="alert" className="m-4 rounded-lg bg-[var(--danger-soft)] p-3 text-sm text-[var(--danger-text)]">{error}</p>}
+      {receiptsMeta.truncated && <p role="status" className="m-4 rounded-lg border border-[var(--warning)] bg-[var(--warning-soft)] p-3 text-sm font-semibold text-[var(--warning-text)]">Only the first {receiptsMeta.cap} receipts and linked refund rows are shown. Narrow the shift selection or use the shift report for server reconciliation totals.</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[820px] text-sm">
           <thead><tr className="border-b border-[var(--border)] text-left text-xs text-[var(--text-muted)]">
