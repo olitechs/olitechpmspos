@@ -174,7 +174,7 @@ export default function AppRoutes(){return <AuthProvider><Suspense fallback={<Au
 <Route path="manuals" element={<HelpCentre/>}/>
 <Route path="assistance" element={<FrontOfficeAssistance/>}/>
 <Route path="dashboard" element={<FrontOfficeDashboard/>}/>
-<Route path="channels" element={<POSApp initialModule="channels" embedded workspaceModule="frontoffice"/>}/>
+<Route path="channels" element={<POSApp initialModule="channels" embedded workspaceModule="store"/>}/>
 <Route path="structure" element={<FrontOfficeStructure/>}/>
 <Route path="configuration" element={<FrontOfficeConfiguration/>}/>
 <Route path="tags" element={<FrontOfficeTags/>}/>
