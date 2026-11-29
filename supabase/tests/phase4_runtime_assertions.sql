@@ -355,11 +355,11 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'service_role', false);
   PERFORM set_config('request.jwt.claim.member', 'false', false);
 
-  SELECT public.fn_receive_channel_reservation(
+  v_event := public.fn_receive_channel_reservation(
     '10000000-0000-0000-0000-000000000001',
     'c0000000-0000-0000-0000-000000000001',
     'CH-1', 'booked', '{"guest":"runtime"}'::jsonb
-  ) INTO v_event;
+  );
   IF v_event.status <> 'received' THEN
     RAISE EXCEPTION 'service-role channel event status was %', v_event.status;
   END IF;
@@ -392,11 +392,11 @@ BEGIN
   END;
 
   PERFORM set_config('request.jwt.claim.member', 'true', false);
-  SELECT public.fn_receive_channel_reservation(
+  v_event := public.fn_receive_channel_reservation(
     '10000000-0000-0000-0000-000000000001',
     'c0000000-0000-0000-0000-000000000001',
     'CH-1', 'booked', '{"guest":"runtime-updated"}'::jsonb
-  ) INTO v_event;
+  );
   IF v_event.status <> 'received' OR v_event.payload ->> 'guest' <> 'runtime-updated' THEN
     RAISE EXCEPTION 'member channel retry did not update the existing event';
   END IF;
