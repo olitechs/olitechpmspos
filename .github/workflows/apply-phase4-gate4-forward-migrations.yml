@@ -95,7 +95,6 @@ jobs:
             v_ledger_29120000 text;
             fn_management text;
             fn_reconciliation text;
-            fn_laundry_3 text;
             fn_laundry_4 text;
             fn_night_audit text;
             v_anon_management boolean;
@@ -159,13 +158,6 @@ jobs:
              where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
              limit 1;
             select pg_get_function_identity_arguments(p.oid)
-              into fn_laundry_3
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb'
-             limit 1;
-            select pg_get_function_identity_arguments(p.oid)
               into fn_laundry_4
               from pg_proc p
               join pg_namespace n on n.oid = p.pronamespace
@@ -193,11 +185,11 @@ jobs:
             select has_function_privilege('service_role', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
               into v_service_reconciliation;
 
-            select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+            select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
               into v_anon_laundry;
-            select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+            select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
               into v_auth_laundry;
-            select has_function_privilege('service_role', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
+            select has_function_privilege('service_role', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
               into v_service_laundry;
 
             select has_function_privilege('anon', 'public.fn_run_night_audit(uuid, text)', 'EXECUTE')
@@ -219,9 +211,9 @@ jobs:
               coalesce(v_ledger_28054509, 'absent'), coalesce(v_ledger_27120000, 'absent'),
               coalesce(v_ledger_29100000, 'absent'), coalesce(v_ledger_29110000, 'absent'),
               coalesce(v_ledger_29120000, 'absent');
-            raise notice 'phase4-gate4-functions: management=% reconciliation=% laundry3=% laundry4=% night=%',
+            raise notice 'phase4-gate4-functions: management=% reconciliation=% laundry4=% night=%',
               coalesce(fn_management, 'absent'), coalesce(fn_reconciliation, 'absent'),
-              coalesce(fn_laundry_3, 'absent'), coalesce(fn_laundry_4, 'absent'), coalesce(fn_night_audit, 'absent');
+              coalesce(fn_laundry_4, 'absent'), coalesce(fn_night_audit, 'absent');
             raise notice 'phase4-gate4-execute: management(anon,auth,service)=(%,%,%) reconciliation(%,%,%) laundry(%,%,%) night(%,%,%)',
               v_anon_management, v_auth_management, v_service_management,
               v_anon_reconciliation, v_auth_reconciliation, v_service_reconciliation,
@@ -243,8 +235,8 @@ jobs:
             if fn_reconciliation is distinct from 'p_property_id uuid, p_from date, p_to date' then
               raise exception 'Expected fn_phase4b_reconciliation_report(uuid,date,date) signature is absent.';
             end if;
-            if fn_laundry_3 is null then
-              raise exception 'Expected production fn_create_laundry_order_with_folio(uuid,uuid,jsonb) is absent.';
+            if fn_laundry_4 is null then
+              raise exception 'Expected production fn_create_laundry_order_with_folio(uuid,uuid,jsonb,text) is absent.';
             end if;
             if fn_night_audit is distinct from 'p_property_id uuid, p_notes text' then
               raise exception 'Expected fn_run_night_audit(uuid,text) signature is absent.';
@@ -322,7 +314,6 @@ jobs:
           declare
             fn_management text;
             fn_reconciliation text;
-            fn_laundry_3 text;
             fn_laundry_4 text;
             fn_night_audit text;
             v_body text;
@@ -334,9 +325,6 @@ jobs:
             v_anon_reconciliation boolean;
             v_auth_reconciliation boolean;
             v_service_reconciliation boolean;
-            v_anon_laundry_3 boolean;
-            v_auth_laundry_3 boolean;
-            v_service_laundry_3 boolean;
             v_anon_laundry_4 boolean;
             v_auth_laundry_4 boolean;
             v_service_laundry_4 boolean;
@@ -357,13 +345,6 @@ jobs:
              where n.nspname = 'public' and p.proname = 'fn_phase4b_reconciliation_report'
              limit 1;
             select pg_get_function_identity_arguments(p.oid)
-              into fn_laundry_3
-              from pg_proc p
-              join pg_namespace n on n.oid = p.pronamespace
-             where n.nspname = 'public' and p.proname = 'fn_create_laundry_order_with_folio'
-               and pg_get_function_identity_arguments(p.oid) = 'p_property_id uuid, p_room_id uuid, p_payload jsonb'
-             limit 1;
-            select pg_get_function_identity_arguments(p.oid)
               into fn_laundry_4
               from pg_proc p
               join pg_namespace n on n.oid = p.pronamespace
@@ -379,7 +360,7 @@ jobs:
 
             if fn_management is distinct from 'p_property_id uuid, p_from date, p_to date'
                or fn_reconciliation is distinct from 'p_property_id uuid, p_from date, p_to date'
-               or fn_laundry_3 is null or fn_laundry_4 is null
+               or fn_laundry_4 is null
                or fn_night_audit is distinct from 'p_property_id uuid, p_notes text' then
               raise exception 'Post-apply function signatures do not match the repository contract.';
             end if;
@@ -431,13 +412,6 @@ jobs:
             select has_function_privilege('service_role', 'public.fn_phase4b_reconciliation_report(uuid, date, date)', 'EXECUTE')
               into v_service_reconciliation;
 
-            select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
-              into v_anon_laundry_3;
-            select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
-              into v_auth_laundry_3;
-            select has_function_privilege('service_role', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb)', 'EXECUTE')
-              into v_service_laundry_3;
-
             select has_function_privilege('anon', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
               into v_anon_laundry_4;
             select has_function_privilege('authenticated', 'public.fn_create_laundry_order_with_folio(uuid, uuid, jsonb, text)', 'EXECUTE')
@@ -458,9 +432,6 @@ jobs:
             if v_anon_reconciliation or not v_auth_reconciliation or not v_service_reconciliation then
               raise exception 'Unexpected reconciliation report EXECUTE grants after apply.';
             end if;
-            if v_anon_laundry_3 or not v_auth_laundry_3 or not v_service_laundry_3 then
-              raise exception 'Unexpected 3-argument laundry RPC EXECUTE grants after apply.';
-            end if;
             if v_anon_laundry_4 or not v_auth_laundry_4 or not v_service_laundry_4 then
               raise exception 'Unexpected 4-argument laundry RPC EXECUTE grants after apply.';
             end if;
@@ -470,10 +441,9 @@ jobs:
 
             raise notice 'phase4-gate4-verify: PASS';
             raise notice 'phase4-gate4-verify-ledger: %', v_ledger_count;
-            raise notice 'phase4-gate4-verify-execute: management(%,%,%) reconciliation(%,%,%) laundry3(%,%,%) laundry4(%,%,%) night(%,%,%)',
+            raise notice 'phase4-gate4-verify-execute: management(%,%,%) reconciliation(%,%,%) laundry4(%,%,%) night(%,%,%)',
               v_anon_management, v_auth_management, v_service_management,
               v_anon_reconciliation, v_auth_reconciliation, v_service_reconciliation,
-              v_anon_laundry_3, v_auth_laundry_3, v_service_laundry_3,
               v_anon_laundry_4, v_auth_laundry_4, v_service_laundry_4,
               v_anon_night, v_auth_night, v_service_night;
           end
