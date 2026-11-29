@@ -163,9 +163,9 @@ test('workspace tab handoff preserves the current tab-scoped staff PIN identity'
 });
 
 test('workspace layouts own one shell and embedded module routes suppress legacy navigation', () => {
-  assert.match(app, /path="\/backoffice" element={<BackOfficeLayout\/>}/);
-  assert.match(app, /path="\/frontoffice" element={<FrontOfficeLayout\/>}/);
-  assert.match(app, /path="\/stores" element={<StoresLayout\/>}/);
+  assert.match(app, /path="\/backoffice" element={<WorkspaceRouteGuard module="backoffice"><BackOfficeLayout\/><\/WorkspaceRouteGuard>}/);
+  assert.match(app, /path="\/frontoffice" element={<WorkspaceRouteGuard module="frontoffice" pathModules={\[\["\/frontoffice\/channels","store"\]\]\}><FrontOfficeLayout\/><\/WorkspaceRouteGuard>}/);
+  assert.match(app, /path="\/stores" element={<WorkspaceRouteGuard module="store"><StoresLayout\/><\/WorkspaceRouteGuard>}/);
   assert.match(app, /path="\/pos" element={<POSLayout\/>}/);
   assert.match(posLayout, /<AppShell workspace="pos" \/>/);
   assert.match(shell, /workspace !== 'pos' && <aside/);
