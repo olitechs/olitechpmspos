@@ -725,8 +725,8 @@ export function StoreProvider({ children }) {
     }
     const finalRecord = { ...record, printJobs: nextPrintJobs };
     setKitchenOrders((prev) => prev.map((o) => (o.id === record.id ? finalRecord : o)));
-    persistKitchenOrder(finalRecord);    const finalOrder = kitchenOrdersRef.current.find((o) => o.id === record.id) || record;
-    const failedCenters = Object.entries(finalOrder.printJobs || {}).filter(([, j]) => j.status === PrintJobStatus.FAILED).map(([c]) => c);
+    persistKitchenOrder(finalRecord);
+    const failedCenters = Object.entries(finalRecord.printJobs || {}).filter(([, j]) => j.status === PrintJobStatus.FAILED).map(([c]) => c);
     return { id: record.id, failedCenters };
   }, [orderPrinterForCenter, persistKitchenOrder, propertyId]);
 
