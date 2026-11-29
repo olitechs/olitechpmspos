@@ -49,9 +49,6 @@ export default function PublicSignIn() {
                 <p className="mb-4 text-xs font-medium  text-[var(--primary)]">OliTechs PMS + POS</p>
                 <h1 className="text-4xl font-medium  text-[var(--text)] sm:text-5xl">Welcome</h1>
                 <p className="mt-4 max-w-lg text-base font-medium text-foreground/85 sm:text-lg">OliTechs PMS + POS</p>
-                <p className="mt-4 max-w-lg text-sm leading-7 text-foreground/60 sm:text-[15px]">
-                  Manage your hotel operations, reservations, and point of sale from one powerful dashboard.
-                </p>
               </div>
             </div>
 
