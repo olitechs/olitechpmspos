@@ -150,7 +150,9 @@ $$;
 revoke all on function public.platform_provision_demo_trial(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.platform_provision_demo_trial(uuid, uuid) to service_role;
 
-create or replace function public.admin_list_demo_requests()
+drop function if exists public.admin_list_demo_requests();
+
+create function public.admin_list_demo_requests()
 returns table (
   id uuid,
   requester_name text,
