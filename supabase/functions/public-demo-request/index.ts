@@ -154,8 +154,17 @@ Deno.serve(async (req: Request) => {
   // Provisioning is idempotent at the database layer; a repeated webhook/request
   // cannot create a second property for the same demo request.
   try {
-    const lookup = await admin.auth.admin.getUserByEmail(requesterEmail);
-    let owner = lookup.data?.user || null;
+    let owner = null;
+    // Auth Admin v2 exposes paginated listUsers (not a get-by-email method).
+    // Search pages before inviting to avoid duplicate-user failures.
+    for (let page = 1; page <= 20 && !owner; page += 1) {
+      const users = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+      if (users.error) throw new Error(users.error.message);
+      owner = users.data.users.find((candidate) =>
+        String(candidate.email || '').toLowerCase() === requesterEmail
+      ) || null;
+      if (users.data.users.length < 1000) break;
+    }
     if (!owner) {
       const invitation = await admin.auth.admin.inviteUserByEmail(requesterEmail, {
         redirectTo: `${APP_URL}/auth/callback`,
