@@ -34,16 +34,16 @@ Deno.serve(async (req: Request) => {
   const failures: string[] = [];
 
   for (const day of milestones) {
-    // A seven-day trial starts at day 0 and expires at day 7.
-    // On day N, its expiry is (7 - N) days in the future.
-    // Use a rolling 24-hour window so the hourly scheduler catches each milestone once.
-    const lower = new Date(now + (6 - day) * 86400000).toISOString();
-    const upper = new Date(now + (7 - day) * 86400000).toISOString();
+    // Day N spans elapsed time [N-1, N) from trial start.
+    // Its expiry therefore falls [7-N, 8-N) days ahead.
+    // Use a half-open 24-hour window so adjacent milestones never overlap.
+    const lower = new Date(now + (7 - day) * 86400000).toISOString();
+    const upper = new Date(now + (8 - day) * 86400000).toISOString();
     const { data: due, error } = await admin.from('property_subscriptions')
       .select('property_id,trial_ends_at,properties!inner(name,business_name,email,property_users!inner(user_id,role,profiles!inner(email,full_name)))')
       .eq('status', 'trial')
-      .gt('trial_ends_at', lower)
-      .lte('trial_ends_at', upper);
+      .gte('trial_ends_at', lower)
+      .lt('trial_ends_at', upper);
     if (error) return Response.json({ error: 'Could not load due trial reminders.', detail: error.message }, { status: 500 });
 
     for (const row of due || []) {
