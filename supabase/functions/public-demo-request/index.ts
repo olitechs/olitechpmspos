@@ -150,6 +150,41 @@ Deno.serve(async (req: Request) => {
     }, 503);
   }
 
+  // Automatically invite the requester and provision their seven-day property trial.
+  // Provisioning is idempotent at the database layer; a repeated webhook/request
+  // cannot create a second property for the same demo request.
+  try {
+    const lookup = await admin.auth.admin.getUserByEmail(requesterEmail);
+    let owner = lookup.data?.user || null;
+    if (!owner) {
+      const invitation = await admin.auth.admin.inviteUserByEmail(requesterEmail, {
+        redirectTo: `${APP_URL}/auth/callback`,
+        data: { full_name: fullName, demo_request_id: saved.id, property_name: propertyName },
+      });
+      if (invitation.error || !invitation.data?.user) {
+        throw new Error(invitation.error?.message || 'Could not invite the demo requester.');
+      }
+      owner = invitation.data.user;
+    }
+
+    const provision = await admin.rpc('platform_provision_demo_trial', {
+      p_demo_request_id: saved.id,
+      p_owner_user_id: owner.id,
+    });
+    if (provision.error) throw new Error(provision.error.message);
+  } catch (error) {
+    const message = String((error as Error)?.message || error).slice(0, 500);
+    await admin.from('demo_requests').update({
+      provisioning_status: 'failed',
+      provisioning_error: message,
+    }).eq('id', saved.id);
+    return reply(req, {
+      error: 'Your demo request was received, but automatic trial setup needs assistance. The OliTechs team has been notified.',
+      request_id: saved.id,
+      provisioning_status: 'failed',
+    }, 202);
+  }
+
   const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#172033;background:#f4f6fa;padding:24px">
     <div style="max-width:640px;margin:auto;background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:28px">
       <h2 style="margin-top:0">New demo request</h2>
