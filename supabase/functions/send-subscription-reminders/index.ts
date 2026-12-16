@@ -34,8 +34,11 @@ Deno.serve(async (req: Request) => {
   const failures: string[] = [];
 
   for (const day of milestones) {
-    const lower = new Date(now - (day + 1) * 86400000).toISOString();
-    const upper = new Date(now - day * 86400000).toISOString();
+    // A seven-day trial starts at day 0 and expires at day 7.
+    // On day N, its expiry is (7 - N) days in the future.
+    // Use a rolling 24-hour window so the hourly scheduler catches each milestone once.
+    const lower = new Date(now + (6 - day) * 86400000).toISOString();
+    const upper = new Date(now + (7 - day) * 86400000).toISOString();
     const { data: due, error } = await admin.from('property_subscriptions')
       .select('property_id,trial_ends_at,properties!inner(name,business_name,email,property_users!inner(user_id,role,profiles!inner(email,full_name)))')
       .eq('status', 'trial')
