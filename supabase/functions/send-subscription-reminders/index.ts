@@ -20,10 +20,7 @@ Deno.serve(async (req: Request) => {
     return Response.json({ error: 'Reminder service is not configured.' }, { status: 503 });
   }
   const supplied = req.headers.get('x-cron-secret') || '';
-  if (supplied.length !== CRON_SECRET.length ||
-      !crypto.subtle.timingSafeEqual
-        ? supplied !== CRON_SECRET
-        : false) {
+  if (!supplied || supplied !== CRON_SECRET) {
     return Response.json({ error: 'Unauthorized.' }, { status: 401 });
   }
   if (!RESEND_API_KEY || !EMAIL_FROM) {
@@ -42,8 +39,8 @@ Deno.serve(async (req: Request) => {
     const { data: due, error } = await admin.from('property_subscriptions')
       .select('property_id,trial_ends_at,properties!inner(name,business_name,email,property_users!inner(user_id,role,profiles!inner(email,full_name)))')
       .eq('status', 'trial')
-      .gt('trial_ends_at', now - (day + 1) * 86400000)
-      .lte('trial_ends_at', now - day * 86400000);
+      .gt('trial_ends_at', lower)
+      .lte('trial_ends_at', upper);
     if (error) return Response.json({ error: 'Could not load due trial reminders.', detail: error.message }, { status: 500 });
 
     for (const row of due || []) {
