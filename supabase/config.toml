@@ -6,3 +6,7 @@ verify_jwt = true
 [functions.send-subscription-reminders]
 # The function authenticates each scheduler call with SUBSCRIPTION_REMINDER_CRON_SECRET.
 verify_jwt = false
+
+[functions.public-demo-request]
+# Public demo form endpoint; request validation and service-role work happen in the function.
+verify_jwt = false
