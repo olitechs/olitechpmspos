@@ -137,19 +137,6 @@ Deno.serve(async (req: Request) => {
   if (requestError || !request) return reply(req, { error: 'Could not save the demo request.' }, 500);
 
   const saved = request as DemoRequestRow;
-  if (!RESEND_API_KEY || !EMAIL_FROM) {
-    await admin.from('demo_requests').update({
-      notification_status: 'failed',
-      notification_error: 'Resend is not configured (RESEND_API_KEY / EMAIL_FROM).',
-      notification_attempts: Number(saved.notification_attempts || 0) + 1,
-    }).eq('id', saved.id);
-    return reply(req, {
-      error: 'Your request was saved, but email delivery is not configured. Please contact OliTechs support.',
-      request_id: saved.id,
-      notification_status: 'failed',
-    }, 503);
-  }
-
   // Automatically invite the requester and provision their seven-day property trial.
   // Provisioning is idempotent at the database layer; a repeated webhook/request
   // cannot create a second property for the same demo request.
@@ -192,6 +179,19 @@ Deno.serve(async (req: Request) => {
       request_id: saved.id,
       provisioning_status: 'failed',
     }, 202);
+  }
+
+  if (!RESEND_API_KEY || !EMAIL_FROM) {
+    await admin.from('demo_requests').update({
+      notification_status: 'failed',
+      notification_error: 'Resend is not configured (RESEND_API_KEY / EMAIL_FROM).',
+      notification_attempts: Number(saved.notification_attempts || 0) + 1,
+    }).eq('id', saved.id);
+    return reply(req, {
+      error: 'Your request was saved, but email delivery is not configured. Please contact OliTechs support.',
+      request_id: saved.id,
+      notification_status: 'failed',
+    }, 503);
   }
 
   const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#172033;background:#f4f6fa;padding:24px">
