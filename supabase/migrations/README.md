@@ -145,3 +145,6 @@ Apply after `20261128060804_subscription_renewal_requests.sql` and before deploy
 
 ### 20261128190000 — Public demo requests
 Apply after `20261128173000_subscription_request_form.sql` and before deploying the `public-demo-request` Edge Function. Adds a separate service-role-only `demo_requests` table for anonymous homepage enquiries and the platform-owner-only `admin_list_demo_requests()` RPC. The existing `subscription_renewal_requests` table and its owner/admin guard are unchanged. This is a forward, idempotent migration — do not rename or reorder already-applied migrations.
+
+### 20261217130000 — Platform admin demo request actions
+Adds the platform-owner-only `admin_update_demo_request_status()` RPC. It allows the admin inbox to mark homepage enquiries as contacted, closed or reopened without granting direct table access to authenticated clients. Apply to the existing Supabase project before deploying the matching admin UI.
