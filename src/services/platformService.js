@@ -86,6 +86,14 @@ export const platformService = {
 		return data || [];
 	},
 
+	async updateDemoRequestStatus(requestId, status) {
+		const { error } = await supabase.rpc('admin_update_demo_request_status', {
+			p_request_id: requestId,
+			p_status: status,
+		});
+		if (error) throw new Error(error.message);
+	},
+
 	// Build dashboard figures from the same admin_list_properties RPC that
 	// powers the working Properties screen. This keeps the dashboard from
 	// failing when PostgREST has not exposed the optional aggregate RPC in
