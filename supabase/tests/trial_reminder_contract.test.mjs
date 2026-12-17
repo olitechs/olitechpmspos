@@ -11,8 +11,9 @@ test('trial reminders are limited to the configured milestones and deduplicated 
   assert.match(migration, /reminder_day integer NOT NULL CHECK \(reminder_day IN \(3,5,6,7\)\)/i);
   assert.match(migration, /REVOKE ALL ON public\.property_trial_reminders FROM PUBLIC, anon, authenticated/i);
   assert.match(edge, /const milestones = \[3, 5, 6, 7\]/);
+  assert.match(edge, /now \+ \(6 - day\) \* 86400000/);
   assert.match(edge, /now \+ \(7 - day\) \* 86400000/);
-  assert.match(edge, /now \+ \(8 - day\) \* 86400000/);
+  assert.match(edge, /\.eq\('status', 'failed'\)/);
   assert.match(edge, /Idempotency-Key/);
   assert.match(edge, /x-cron-secret/);
 });
