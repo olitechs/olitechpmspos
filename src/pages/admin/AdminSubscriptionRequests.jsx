@@ -10,6 +10,13 @@ function statusClass(value) {
   return 'bg-[var(--warning-soft)] text-[var(--warning-text)]';
 }
 
+function daysRemaining(value) {
+  if (!value) return null;
+  const end = new Date(value).getTime();
+  if (!Number.isFinite(end)) return null;
+  return Math.max(0, Math.ceil((end - Date.now()) / 86400000));
+}
+
 function formatDate(value) {
   if (!value) return '—';
   const date = new Date(value);
@@ -110,11 +117,26 @@ export default function AdminSubscriptionRequests() {
                     <td className="px-4 py-3">
                       <div className="font-bold text-foreground">{request.property_name || 'Unnamed property'}</div>
                       <div className="mt-1 text-xs text-muted-foreground capitalize">Source: {String(request.source || 'homepage').replaceAll('_', ' ')}</div>
+                      {request.provisioning_status === 'provisioned' && (
+                        <div className="mt-2 space-y-1 text-xs">
+                          <div className="font-semibold text-[var(--success-text)]">7-day trial active / provisioned</div>
+                          <div className="text-muted-foreground">Started: {formatDate(request.trial_started_at)}</div>
+                          <div className="text-muted-foreground">Expires: {formatDate(request.trial_ends_at)}</div>
+                          <div className={daysRemaining(request.trial_ends_at) > 0 ? 'font-bold text-[var(--success-text)]' : 'font-bold text-[var(--danger-text)]'}>
+                            {daysRemaining(request.trial_ends_at) > 0 ? `${daysRemaining(request.trial_ends_at)} day(s) remaining` : 'Trial expired'}
+                          </div>
+                          {request.property_id && <Link className="inline-block font-bold text-[var(--primary)] hover:underline" to={`/admin/properties/${request.property_id}`}>Open property</Link>}
+                        </div>
+                      )}
+                      {request.provisioning_status === 'failed' && (
+                        <div className="mt-2 text-xs font-semibold text-[var(--danger-text)]">Trial setup failed: {request.provisioning_error || 'Needs review'}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-foreground">{request.requester_name || '—'}</div>
                       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><Mail className="h-3 w-3" aria-hidden="true" />{request.requester_email || '—'}</div>
                       {request.contact_phone && <div className="text-xs text-muted-foreground">{request.contact_phone}</div>}
+                      {request.requester_email && <a className="mt-2 inline-block text-xs font-semibold text-[var(--primary)] hover:underline" href={`mailto:${encodeURIComponent(request.requester_email)}?subject=${encodeURIComponent('Your OliTechs PMS + POS demo')}`}>Email customer</a>}
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-bold capitalize text-foreground">{request.requested_package || 'Not sure yet'}</div>

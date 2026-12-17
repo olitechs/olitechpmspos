@@ -89,8 +89,9 @@ Deno.serve(async (req: Request) => {
   const { data: existing, error: existingError } = await admin.from('demo_requests')
     .select('id,notification_status,notification_attempts')
     .eq('requester_email', requesterEmail)
-    .eq('status', 'pending')
     .gte('requested_at', cutoff)
+    .order('requested_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
   if (existingError) return reply(req, { error: 'Could not check existing demo requests.' }, 500);
 
@@ -137,6 +138,50 @@ Deno.serve(async (req: Request) => {
   if (requestError || !request) return reply(req, { error: 'Could not save the demo request.' }, 500);
 
   const saved = request as DemoRequestRow;
+  // Automatically invite the requester and provision their seven-day property trial.
+  // Provisioning is idempotent at the database layer; a repeated webhook/request
+  // cannot create a second property for the same demo request.
+  try {
+    let owner = null;
+    // Auth Admin v2 exposes paginated listUsers (not a get-by-email method).
+    // Search pages before inviting to avoid duplicate-user failures.
+    for (let page = 1; page <= 20 && !owner; page += 1) {
+      const users = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+      if (users.error) throw new Error(users.error.message);
+      owner = users.data.users.find((candidate) =>
+        String(candidate.email || '').toLowerCase() === requesterEmail
+      ) || null;
+      if (users.data.users.length < 1000) break;
+    }
+    if (!owner) {
+      const invitation = await admin.auth.admin.inviteUserByEmail(requesterEmail, {
+        redirectTo: `${APP_URL}/auth/callback`,
+        data: { full_name: fullName, demo_request_id: saved.id, property_name: propertyName },
+      });
+      if (invitation.error || !invitation.data?.user) {
+        throw new Error(invitation.error?.message || 'Could not invite the demo requester.');
+      }
+      owner = invitation.data.user;
+    }
+
+    const provision = await admin.rpc('platform_provision_demo_trial', {
+      p_demo_request_id: saved.id,
+      p_owner_user_id: owner.id,
+    });
+    if (provision.error) throw new Error(provision.error.message);
+  } catch (error) {
+    const message = String((error as Error)?.message || error).slice(0, 500);
+    await admin.from('demo_requests').update({
+      provisioning_status: 'failed',
+      provisioning_error: message,
+    }).eq('id', saved.id);
+    return reply(req, {
+      error: 'Your demo request was received, but automatic trial setup needs assistance. The OliTechs team has been notified.',
+      request_id: saved.id,
+      provisioning_status: 'failed',
+    }, 202);
+  }
+
   if (!RESEND_API_KEY || !EMAIL_FROM) {
     await admin.from('demo_requests').update({
       notification_status: 'failed',
