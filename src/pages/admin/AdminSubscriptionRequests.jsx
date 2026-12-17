@@ -66,6 +66,34 @@ export default function AdminSubscriptionRequests() {
     }
   };
 
+  const activateDemoTrial = async (request) => {
+    setSavingRequestId(request.id);
+    setError('');
+    setActionMessage('');
+    try {
+      const result = await platformService.activateDemoTrial(request.id, request.invited_user_id || null);
+      setRequests((current) => current.map((item) => item.id === request.id
+        ? {
+            ...item,
+            property_id: result.property_id,
+            invited_user_id: result.owner_user_id,
+            trial_started_at: result.trial_started_at,
+            trial_ends_at: result.trial_ends_at,
+            provisioning_status: 'provisioned',
+            provisioning_error: null,
+            status: 'contacted',
+          }
+        : item));
+      setActionMessage(result.already_provisioned
+        ? `The seven-day trial for “${request.property_name || request.requester_name}” is already activated.`
+        : `The seven-day free trial for “${request.property_name || request.requester_name}” is now active.`);
+    } catch (err) {
+      setError(err?.message || 'Unable to activate the seven-day free trial. Check that the visitor has an OliTechs account with this email.');
+    } finally {
+      setSavingRequestId('');
+    }
+  };
+
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -152,6 +180,25 @@ export default function AdminSubscriptionRequests() {
                       )}
                       {request.provisioning_status === 'failed' && (
                         <div className="mt-2 text-xs font-semibold text-[var(--danger-text)]">Trial setup failed: {request.provisioning_error || 'Needs review'}</div>
+                      )}
+                      {request.provisioning_status !== 'provisioned' && (
+                        <div className="mt-3 space-y-1">
+                          <button
+                            type="button"
+                            disabled={savingRequestId === request.id}
+                            onClick={() => activateDemoTrial(request)}
+                            className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-[var(--white)] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {savingRequestId === request.id
+                              ? 'Activating…'
+                              : request.provisioning_status === 'failed'
+                                ? 'Retry 7-day trial'
+                                : 'Activate 7-day free trial'}
+                          </button>
+                          <div className="max-w-[190px] text-[11px] text-muted-foreground">
+                            Requires an OliTechs account matching the visitor’s email.
+                          </div>
+                        </div>
                       )}
                     </td>
                     <td className="px-4 py-3">
