@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const migration = readFileSync(new URL('../migrations/20261217100000_trial_reminder_tracking.sql', import.meta.url), 'utf8');
-const edge = readFileSync(new URL('./send-subscription-reminders/index.ts', import.meta.url), 'utf8');
+const edge = readFileSync(new URL('../functions/send-subscription-reminders/index.ts', import.meta.url), 'utf8');
 const entitlement = readFileSync(new URL('../migrations/20261128160000_trial_provisioning.sql', import.meta.url), 'utf8');
 
 test('trial reminders are limited to the configured milestones and deduplicated per property', () => {
