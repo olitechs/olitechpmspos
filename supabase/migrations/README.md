@@ -148,3 +148,7 @@ Apply after `20261128173000_subscription_request_form.sql` and before deploying 
 
 ### 20261217130000 — Platform admin demo request actions
 Adds the platform-owner-only `admin_update_demo_request_status()` RPC. It allows the admin inbox to mark homepage enquiries as contacted, closed or reopened without granting direct table access to authenticated clients. Apply to the existing Supabase project before deploying the matching admin UI.
+
+
+### 20261217140000 — Platform admin manual demo trial activation
+Replaces the demo-trial provisioning function with a guarded version that continues to accept the existing service-role Edge Function call and also allows a platform owner to retry activation from the Demo Requests inbox. The admin retry resolves the invited Auth account by the enquiry email, creates or reuses the property and owner membership, and activates a seven-day trial transactionally. It does not create or send an invitation; the visitor must already have an OliTechs account. Apply this migration to the existing Supabase project before deploying the matching admin UI.
