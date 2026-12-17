@@ -102,7 +102,7 @@ Deno.serve(async (req: Request) => {
             from: EMAIL_FROM,
             to: [email],
             subject,
-            html: `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#172033;padding:24px"><h2>${escapeHtml(subject)}</h2><p>Hello ${escapeHtml(owner?.profiles?.full_name || 'there')},</p><p>${escapeHtml(message)}</p><p><strong>Property:</strong> ${escapeHtml(propertyName)}</p><p><strong>Trial expiry:</strong> ${escapeHtml(expiry)}</p><p>Sign in to your OliTechs account to request your preferred subscription plan.</p><p><a href="${APP_URL}">Open OliTechs</a></p></body></html>`,
+            html: `<!doctype html><html><body style="font-family:Arial,sans-serif;color:navy;padding:24px"><h2>${escapeHtml(subject)}</h2><p>Hello ${escapeHtml(owner?.profiles?.full_name || 'there')},</p><p>${escapeHtml(message)}</p><p><strong>Property:</strong> ${escapeHtml(propertyName)}</p><p><strong>Trial expiry:</strong> ${escapeHtml(expiry)}</p><p>Sign in to your OliTechs account to request your preferred subscription plan.</p><p><a href="${APP_URL}">Open OliTechs</a></p></body></html>`,
           }),
         });
         const result = await response.json().catch(() => ({}));
