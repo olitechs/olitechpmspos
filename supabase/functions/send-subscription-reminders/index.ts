@@ -34,11 +34,11 @@ Deno.serve(async (req: Request) => {
   const failures: string[] = [];
 
   for (const day of milestones) {
-    // Day N spans elapsed time [N-1, N) from trial start.
-    // Its expiry therefore falls [7-N, 8-N) days ahead.
+    // Day N spans elapsed time [N, N+1) from trial start.
+    // For a seven-day trial, expiry therefore falls [6-N, 7-N) days ahead.
     // Use a half-open 24-hour window so adjacent milestones never overlap.
-    const lower = new Date(now + (7 - day) * 86400000).toISOString();
-    const upper = new Date(now + (8 - day) * 86400000).toISOString();
+    const lower = new Date(now + (6 - day) * 86400000).toISOString();
+    const upper = new Date(now + (7 - day) * 86400000).toISOString();
     const { data: due, error } = await admin.from('property_subscriptions')
       .select('property_id,trial_ends_at,properties!inner(name,business_name,email,property_users!inner(user_id,role,profiles!inner(email,full_name)))')
       .eq('status', 'trial')
@@ -60,8 +60,24 @@ Deno.serve(async (req: Request) => {
         recipient_email: email,
         status: 'processing',
       }).select('id').maybeSingle();
-      if (claim.error?.code === '23505') { skipped += 1; continue; }
-      if (claim.error || !claim.data) {
+      let claimId = claim.data?.id || null;
+      if (claim.error?.code === '23505') {
+        // A previous failed attempt may be retried. The conditional status
+        // update lets only one concurrent worker reclaim the reminder.
+        const retry = await admin.from('property_trial_reminders').update({
+          status: 'processing',
+          trial_ends_at: row.trial_ends_at,
+          recipient_email: email,
+          attempted_at: new Date().toISOString(),
+          error_message: null,
+        }).eq('property_id', row.property_id)
+          .eq('reminder_day', day)
+          .eq('status', 'failed')
+          .select('id')
+          .maybeSingle();
+        if (retry.error || !retry.data) { skipped += 1; continue; }
+        claimId = retry.data.id;
+      } else if (claim.error || !claimId) {
         failures.push(String(row.property_id));
         continue;
       }
@@ -93,7 +109,7 @@ Deno.serve(async (req: Request) => {
         if (!response.ok) throw new Error(result?.message || result?.error || `Resend HTTP ${response.status}`);
         await admin.from('property_trial_reminders').update({
           status: 'sent', provider_message_id: String(result?.id || ''), sent_at: new Date().toISOString(), error_message: null,
-        }).eq('id', claim.data.id);
+        }).eq('id', claimId);
         sent += 1;
       } catch (err) {
         const detail = String((err as Error)?.message || err).slice(0, 500);
