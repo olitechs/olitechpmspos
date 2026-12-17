@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Inbox, Mail, RefreshCw } from 'lucide-react';
 import { platformService } from '@/services/platformService';
@@ -131,7 +131,8 @@ export default function AdminSubscriptionRequests() {
               <tr><td colSpan={6} className="px-4 py-10 text-center text-muted-foreground"><Inbox className="mx-auto h-6 w-6" aria-hidden="true" /><span className="mt-2 block">No {isDemoView ? 'demo' : 'subscription'} requests yet.</span></td></tr>
             )}
             {!loading && requests.map((request) => (
-              <tr key={request.id} className="border-b border-border last:border-b-0 align-top">
+              <Fragment key={request.id}>
+              <tr className="border-b border-border last:border-b-0 align-top">
                 <td className="px-4 py-3 text-xs text-muted-foreground">{formatDate(request.requested_at)}</td>
                 {isDemoView ? (
                   <>
@@ -247,6 +248,7 @@ export default function AdminSubscriptionRequests() {
                   </td>
                 </tr>
               )}
+              </Fragment>
             ))}
           </tbody>
         </table>
