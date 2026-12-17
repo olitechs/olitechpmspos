@@ -32,7 +32,7 @@ declare
   v_start timestamptz := now();
   v_end timestamptz := now() + interval '7 days';
 begin
-  if coalesce(auth.role(), '') <> 'service_role' then
+  if coalesce(auth.jwt() ->> 'role', '') <> 'service_role' then
     raise exception 'Service role required.' using errcode = '42501';
   end if;
 
