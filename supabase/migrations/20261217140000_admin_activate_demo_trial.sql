@@ -57,7 +57,7 @@ BEGIN
   LIMIT 1;
 
   IF v_owner_user_id IS NULL THEN
-    RAISE EXCEPTION 'No OliTechs user account was found for this enquiry email. The visitor must receive and accept an account invitation before the trial can be activated.'
+    RAISE EXCEPTION 'No OliTechs user account was found for this enquiry email. The visitor must first be invited or register using the same email address.'
       USING ERRCODE = 'P0001';
   END IF;
 
