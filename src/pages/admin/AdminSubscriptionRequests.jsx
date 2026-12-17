@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Inbox, Mail, RefreshCw } from 'lucide-react';
 import { platformService } from '@/services/platformService';
@@ -28,6 +28,9 @@ export default function AdminSubscriptionRequests() {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionMessage, setActionMessage] = useState('');
+  const [expandedRequestId, setExpandedRequestId] = useState(null);
+  const [savingRequestId, setSavingRequestId] = useState('');
   const isDemoView = view === 'demo';
 
   const load = useCallback(async () => {
@@ -45,6 +48,51 @@ export default function AdminSubscriptionRequests() {
       setLoading(false);
     }
   }, [isDemoView]);
+
+  const updateDemoStatus = async (request, status) => {
+    setSavingRequestId(request.id);
+    setError('');
+    setActionMessage('');
+    try {
+      await platformService.updateDemoRequestStatus(request.id, status);
+      setRequests((current) => current.map((item) => item.id === request.id
+        ? { ...item, status, resolved_at: status === 'closed' ? new Date().toISOString() : null }
+        : item));
+      setActionMessage(`“${request.property_name || request.requester_name}” marked ${status.replaceAll('_', ' ')}.`);
+    } catch (err) {
+      setError(err?.message || 'Unable to update this demo request.');
+    } finally {
+      setSavingRequestId('');
+    }
+  };
+
+  const activateDemoTrial = async (request) => {
+    setSavingRequestId(request.id);
+    setError('');
+    setActionMessage('');
+    try {
+      const result = await platformService.activateDemoTrial(request.id, request.invited_user_id || null);
+      setRequests((current) => current.map((item) => item.id === request.id
+        ? {
+            ...item,
+            property_id: result.property_id,
+            invited_user_id: result.owner_user_id,
+            trial_started_at: result.trial_started_at,
+            trial_ends_at: result.trial_ends_at,
+            provisioning_status: 'provisioned',
+            provisioning_error: null,
+            status: 'contacted',
+          }
+        : item));
+      setActionMessage(result.already_provisioned
+        ? `The seven-day trial for “${request.property_name || request.requester_name}” is already activated.`
+        : `The seven-day free trial for “${request.property_name || request.requester_name}” is now active.`);
+    } catch (err) {
+      setError(err?.message || 'Unable to activate the seven-day free trial. Check that the visitor has an OliTechs account with this email.');
+    } finally {
+      setSavingRequestId('');
+    }
+  };
 
   useEffect(() => { load(); }, [load]);
 
@@ -89,6 +137,7 @@ export default function AdminSubscriptionRequests() {
       </div>
 
       {error && <div role="alert" className="rounded-xl border border-[var(--danger)] bg-[var(--danger-soft)] p-4 text-sm text-[var(--danger-text)]">{error}</div>}
+      {actionMessage && <div role="status" className="rounded-xl border border-[var(--success)] bg-[var(--success-soft)] p-3 text-sm text-[var(--success-text)]">{actionMessage}</div>}
 
       <div className="overflow-x-auto rounded-2xl border border-border bg-card">
         <table className="w-full min-w-[900px] border-collapse text-sm">
@@ -110,7 +159,8 @@ export default function AdminSubscriptionRequests() {
               <tr><td colSpan={6} className="px-4 py-10 text-center text-muted-foreground"><Inbox className="mx-auto h-6 w-6" aria-hidden="true" /><span className="mt-2 block">No {isDemoView ? 'demo' : 'subscription'} requests yet.</span></td></tr>
             )}
             {!loading && requests.map((request) => (
-              <tr key={request.id} className="border-b border-border last:border-b-0 align-top">
+              <Fragment key={request.id}>
+              <tr className="border-b border-border last:border-b-0 align-top">
                 <td className="px-4 py-3 text-xs text-muted-foreground">{formatDate(request.requested_at)}</td>
                 {isDemoView ? (
                   <>
@@ -130,6 +180,25 @@ export default function AdminSubscriptionRequests() {
                       )}
                       {request.provisioning_status === 'failed' && (
                         <div className="mt-2 text-xs font-semibold text-[var(--danger-text)]">Trial setup failed: {request.provisioning_error || 'Needs review'}</div>
+                      )}
+                      {request.provisioning_status !== 'provisioned' && (
+                        <div className="mt-3 space-y-1">
+                          <button
+                            type="button"
+                            disabled={savingRequestId === request.id}
+                            onClick={() => activateDemoTrial(request)}
+                            className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-[var(--white)] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {savingRequestId === request.id
+                              ? 'Activating…'
+                              : request.provisioning_status === 'failed'
+                                ? 'Retry 7-day trial'
+                                : 'Activate 7-day free trial'}
+                          </button>
+                          <div className="max-w-[190px] text-[11px] text-muted-foreground">
+                            Requires an OliTechs account matching the visitor’s email.
+                          </div>
+                        </div>
                       )}
                     </td>
                     <td className="px-4 py-3">
@@ -171,8 +240,62 @@ export default function AdminSubscriptionRequests() {
                   </span>
                   <div className="mt-1 text-xs font-semibold capitalize text-foreground">{request.status || 'pending'}</div>
                   {request.notification_error && <div className="mt-1 text-xs text-[var(--danger-text)]">{request.notification_error}</div>}
+                  {isDemoView && (
+                    <div className="mt-3 flex min-w-[150px] flex-col items-start gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedRequestId(expandedRequestId === request.id ? null : request.id)}
+                        className="text-xs font-bold text-[var(--primary)] underline-offset-2 hover:underline"
+                        aria-expanded={expandedRequestId === request.id}
+                      >
+                        {expandedRequestId === request.id ? 'Hide details' : 'View details'}
+                      </button>
+                      {request.status === 'pending' && (
+                        <button type="button" disabled={savingRequestId === request.id} onClick={() => updateDemoStatus(request, 'contacted')} className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-[var(--white)] disabled:opacity-50">
+                          {savingRequestId === request.id ? 'Saving…' : 'Mark contacted'}
+                        </button>
+                      )}
+                      {request.status === 'contacted' && (
+                        <button type="button" disabled={savingRequestId === request.id} onClick={() => updateDemoStatus(request, 'closed')} className="rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-muted disabled:opacity-50">
+                          {savingRequestId === request.id ? 'Saving…' : 'Close request'}
+                        </button>
+                      )}
+                      {request.status === 'closed' && (
+                        <button type="button" disabled={savingRequestId === request.id} onClick={() => updateDemoStatus(request, 'pending')} className="rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-muted disabled:opacity-50">
+                          {savingRequestId === request.id ? 'Saving…' : 'Reopen request'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </td>
               </tr>
+              {isDemoView && expandedRequestId === request.id && (
+                <tr className="border-b border-border bg-muted/30">
+                  <td colSpan={6} className="px-4 py-4">
+                    <div className="grid gap-4 text-sm md:grid-cols-3">
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Visitor</div>
+                        <div className="mt-1 font-semibold text-foreground">{request.requester_name || '—'}</div>
+                        <a className="mt-1 inline-block text-[var(--primary)] hover:underline" href={`mailto:${encodeURIComponent(request.requester_email || '')}?subject=${encodeURIComponent('Your OliTechs PMS + POS demo')}`}>{request.requester_email || '—'}</a>
+                        <div className="mt-1 text-muted-foreground">{request.contact_phone || 'No phone number provided'}</div>
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Request</div>
+                        <div className="mt-1 text-foreground">{request.property_name || 'Unnamed property'}</div>
+                        <div className="mt-1 capitalize text-muted-foreground">{request.requested_package || 'Package not specified'} · {request.billing_cycle || 'Billing cycle not specified'}</div>
+                        <div className="mt-1 text-muted-foreground">Source: {String(request.source || 'homepage').replaceAll('_', ' ')}</div>
+                        <div className="mt-1 text-muted-foreground">Received: {formatDate(request.requested_at)}</div>
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Message</div>
+                        <p className="mt-1 whitespace-pre-wrap text-foreground">{request.request_notes || 'No message provided.'}</p>
+                        {request.notification_error && <p className="mt-2 text-xs text-[var(--danger-text)]">Delivery error: {request.notification_error}</p>}
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
