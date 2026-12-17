@@ -89,8 +89,9 @@ Deno.serve(async (req: Request) => {
   const { data: existing, error: existingError } = await admin.from('demo_requests')
     .select('id,notification_status,notification_attempts')
     .eq('requester_email', requesterEmail)
-    .eq('status', 'pending')
     .gte('requested_at', cutoff)
+    .order('requested_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
   if (existingError) return reply(req, { error: 'Could not check existing demo requests.' }, 500);
 
