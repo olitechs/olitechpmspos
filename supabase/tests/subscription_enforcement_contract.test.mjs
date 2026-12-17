@@ -312,8 +312,8 @@ test('homepage demo CTAs open a public request form without weakening subscripti
 
   const actionsMigration = readFileSync(new URL('../migrations/20261217130000_admin_demo_request_actions.sql', import.meta.url), 'utf8');
   assert.match(actionsMigration, /create or replace function public\.admin_update_demo_request_status/i);
-  assert.match(actionsMigration, /where public\.is_platform_owner\(\)/i);
-  assert.match(actionsMigration, /revoke execute on function public\.admin_update_demo_request_status/i);
+  assert.match(actionsMigration, /if not public\.is_platform_owner\(\)/i);
+  assert.match(actionsMigration, /revoke all on function public\.admin_update_demo_request_status/i);
   assert.match(platformService, /rpc\('admin_update_demo_request_status'/);
   assert.match(inbox, /updateDemoRequestStatus/);
   assert.match(inbox, /Mark contacted/);
