@@ -18,7 +18,7 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  IF p_status NOT IN ('pending', 'contacted', 'closed') THEN
+  IF p_status IS NULL OR p_status NOT IN ('pending', 'contacted', 'closed') THEN
     RAISE EXCEPTION 'Invalid demo request status.'
       USING ERRCODE = '22023';
   END IF;
