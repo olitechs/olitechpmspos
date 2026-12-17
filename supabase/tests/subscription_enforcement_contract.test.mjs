@@ -320,6 +320,17 @@ test('homepage demo CTAs open a public request form without weakening subscripti
   assert.match(inbox, /Close request/);
   assert.match(inbox, /Reopen request/);
   assert.match(inbox, /View details/);
+
+  const trialRetryMigration = readFileSync(new URL('../migrations/20261217140000_admin_activate_demo_trial.sql', import.meta.url), 'utf8');
+  assert.match(trialRetryMigration, /create or replace function public\.platform_provision_demo_trial/i);
+  assert.match(trialRetryMigration, /not public\.is_platform_owner\(\)/i);
+  assert.match(trialRetryMigration, /lower\(u\.email\) = lower\(v_request\.requester_email\)/i);
+  assert.match(trialRetryMigration, /interval '7 days'/i);
+  assert.match(trialRetryMigration, /grant execute on function public\.platform_provision_demo_trial\(uuid, uuid\) to authenticated, service_role/i);
+  assert.match(platformService, /rpc\('platform_provision_demo_trial'/);
+  assert.match(inbox, /activateDemoTrial/);
+  assert.match(inbox, /Activate 7-day free trial/);
+  assert.match(inbox, /Retry 7-day trial/);
 });
 
 test('request dialog forms keep the scrolling body inside the panel height', () => {
