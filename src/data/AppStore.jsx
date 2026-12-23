@@ -38,11 +38,28 @@ export function StoreProvider({ children }) {
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const floorSaveTimer = useRef(null);
   const floorWriteQueue = useRef(Promise.resolve());
+  const floorRefreshRef = useRef(null);
+  const sessionsRefreshRef = useRef(null);
+  const kitchenRefreshRef = useRef(null);
+  const printersRefreshRef = useRef(null);
 
   useEffect(() => {
     let active = true;
     if (!propertyId) { setZones([]); setZonesFor(null); setFloorLoading(false); setFloorError(''); return undefined; }
     setFloorLoading(true); setFloorError(''); setZonesFor(null);
+    const refreshFloor = async () => {
+      if (!active) return;
+      try {
+        const remote = await posService.getFloorLayout(propertyId);
+        const remoteZones = Array.isArray(remote?.zones) ? remote.zones : [];
+        if (!active || !remoteZones.length) return;
+        setZones(remoteZones); setZonesFor(propertyId); setFloorError('');
+      } catch (error) {
+        // Offline or transient failure: keep the current/cached floor layout.
+        console.warn('[POS] floor layout refresh skipped', error);
+      }
+    };
+    floorRefreshRef.current = refreshFloor;
     (async () => {
       try {
         const remote = await posService.getFloorLayout(propertyId);
@@ -76,7 +93,7 @@ export function StoreProvider({ children }) {
     const channel = posService.subscribeToFloorLayout(propertyId, { onChange: (remoteZones) => {
       if (active) { setZones(remoteZones); setZonesFor(propertyId); }
     } });
-    return () => { active = false; channel?.unsubscribe?.(); if (floorSaveTimer.current) clearTimeout(floorSaveTimer.current); };
+    return () => { active = false; floorRefreshRef.current = null; channel?.unsubscribe?.(); if (floorSaveTimer.current) clearTimeout(floorSaveTimer.current); };
   }, [propertyId]);
 
   useEffect(() => {
@@ -114,6 +131,33 @@ export function StoreProvider({ children }) {
       orderLines: Array.isArray(row.order_lines) ? row.order_lines : [],
     });
 
+    const applyServerRows = (rows) => {
+      if (!active || !Array.isArray(rows)) return;
+      setSessions((prev) => {
+        const next = { ...prev };
+        for (const row of rows) {
+          if (!row?.table_key) continue;
+          if (row.status === 'closed') { delete next[row.table_key]; continue; }
+          const hydrated = hydrateSession(row);
+          const existing = prev[row.table_key];
+          // Keep local totals/counts on active sessions while refreshing server
+          // order lines; local-only sessions missing from the snapshot stay.
+          next[row.table_key] = existing
+            ? { ...hydrated, total: existing.total ?? hydrated.total, orderCount: existing.orderCount ?? hydrated.orderCount }
+            : hydrated;
+        }
+        return next;
+      });
+    };
+    sessionsRefreshRef.current = async () => {
+      try {
+        const rows = await posService.listActiveSessions(propertyId);
+        applyServerRows(rows || []);
+      } catch (error) {
+        console.warn('[POS] session refresh skipped', error);
+      }
+    };
+
     posService.listActiveSessions(propertyId).then((rows) => {
       if (!active) return;
       const next = {};
@@ -144,6 +188,7 @@ export function StoreProvider({ children }) {
 
     return () => {
       active = false;
+      sessionsRefreshRef.current = null;
       if (channel) channel.unsubscribe?.();
     };
   }, [propertyId]);
@@ -176,6 +221,7 @@ export function StoreProvider({ children }) {
       }
     };
 
+    kitchenRefreshRef.current = hydrate;
     hydrate();
     const channel = posService.subscribeToKitchenOrders?.(propertyId, {
       onChange: ({ eventType, row }) => {
@@ -207,6 +253,7 @@ export function StoreProvider({ children }) {
     });
     return () => {
       active = false;
+      kitchenRefreshRef.current = null;
       channel?.unsubscribe?.();
     };
   }, [propertyId]);
@@ -215,28 +262,54 @@ export function StoreProvider({ children }) {
   useEffect(() => {
     let active = true;
     if (!propertyId) { setPrinters([]); return undefined; }
-    posService.listPrinters(propertyId).then((rows) => {
-      if (!active) return;
-      setPrinters((rows || []).map((row) => ({
-        id: row.client_key,
-        propertyId,
-        name: row.name,
-        connectionType: row.connection_type,
-        host: row.host || '',
-        port: row.port || '',
-        agentUrl: row.agent_url || '',
-        baudRate: Number(row.baud_rate) || 9600,
-        status: PrinterStatus.NOT_CONFIGURED,
-        lastChecked: null,
-        lastError: null,
-        purposes: Array.isArray(row.purposes) ? row.purposes : ['receipt'],
-        center: row.center || '',
-      })));
-    }).catch((error) => {
+    const hydratePrinters = (rows) => {
+      if (!active || !Array.isArray(rows)) return;
+      setPrinters((prev) => {
+        const prevById = new Map(prev.map((printer) => [printer.id, printer]));
+        return rows.map((row) => {
+          const id = row.client_key;
+          const existing = prevById.get(id);
+          return {
+            ...(existing || { id, propertyId, status: PrinterStatus.NOT_CONFIGURED, lastChecked: null, lastError: null }),
+            id,
+            propertyId,
+            name: row.name,
+            connectionType: row.connection_type,
+            host: row.host || '',
+            port: row.port || '',
+            agentUrl: row.agent_url || '',
+            baudRate: Number(row.baud_rate) || 9600,
+            purposes: Array.isArray(row.purposes) ? row.purposes : ['receipt'],
+            center: row.center || '',
+          };
+        });
+      });
+    };
+    const loadPrinters = () => posService.listPrinters(propertyId).then(hydratePrinters);
+    printersRefreshRef.current = () => loadPrinters().catch((error) => console.warn('[POS] printer refresh skipped', error));
+    loadPrinters().catch((error) => {
       console.error('[POS] failed to load persisted printer configuration', error);
       if (active) setPrinters([]);
     });
-    return () => { active = false; };
+    return () => { active = false; printersRefreshRef.current = null; };
+  }, [propertyId]);
+
+  // Automatic module refresh event from the offline runtime (Realtime events,
+  // polling fallback, reconnect, visibility). Refresh paths merge into existing
+  // state so active sessions/forms are preserved.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !propertyId) return undefined;
+    const onRefresh = (event) => {
+      const module = event?.detail?.module;
+      if (['pos', 'dashboard'].includes(module)) {
+        floorRefreshRef.current?.();
+        sessionsRefreshRef.current?.();
+      }
+      if (['kds', 'dashboard'].includes(module)) kitchenRefreshRef.current?.();
+      if (['printers', 'dashboard'].includes(module)) printersRefreshRef.current?.();
+    };
+    window.addEventListener('olitechs:refresh-module', onRefresh);
+    return () => window.removeEventListener('olitechs:refresh-module', onRefresh);
   }, [propertyId]);
   // Async connectivity/print calls span multiple ticks, so callbacks read
   // through refs (kept in sync below) instead of capturing stale state.

@@ -14,6 +14,7 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -p ./jsconfig.json",
     "test:reports": "node --test src/services/reportDefinitions.test.mjs src/services/reportDocumentEngine.test.mjs",
+    "test:offline": "node --test src/offline/offlineResilience.test.mjs src/offline/printRecovery.test.mjs supabase/tests/phase6_offline_resilience_contract.test.mjs",
     "samples:reports": "node scripts/generate-report-samples.mjs",
     "preview": "vite preview",
     "print-agent": "node --import ./tools/print-agent/instrument.mjs tools/print-agent/print-agent-v2.js",

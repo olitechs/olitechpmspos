@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, ChevronDown } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import { tableLabel } from '@/lib/posTables';
+import SyncStatusIndicator from '@/components/offline/SyncStatusIndicator';
 
 export default function TopBar({ moduleLabel, activeTable }) {
   const { user } = useAuth();
@@ -37,6 +38,7 @@ export default function TopBar({ moduleLabel, activeTable }) {
         </div>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
+        <SyncStatusIndicator compact />
         <button type="button" className="flex min-h-11 max-w-[180px] items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--canvas)] px-3 text-sm text-[var(--text)] sm:max-w-[220px] sm:px-4">
           <span className="truncate font-medium">{business.name}</span>
           {branch.name && <><span className="text-[var(--text-muted)]">·</span><span className="hidden truncate text-[var(--text-muted)] lg:inline">{branch.name}</span></>}

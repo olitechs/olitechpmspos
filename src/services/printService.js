@@ -5,6 +5,7 @@ import { buildOrderTicketText, buildUnsettledReceiptText, buildFinalReceiptText,
 import { getPrintColor } from '@/utils/printTheme';
 import { classifyAgentPrintOutcome, copiesToPrint, durableJobStatus, outcomeAffectsConnection, summarizePrintOutcomes } from '@/services/printOutcomeCore';
 import { planDepartmentTickets, printersForDepartment } from '@/services/printDepartmentRoutingCore';
+import { beginPrintJob, bindServerPrintJob, recordPrintOutcome } from '@/offline/printJournal';
 
 const normalizeNetworkEndpoint = (value, fallbackPort = 9100) => {
   let host = String(value || '').trim();
@@ -346,7 +347,7 @@ export async function testPrinterConnection(printer, propertyId) {
   }
 }
 
-export async function printToPrinter(printer, contentHtml, { propertyId, jobType = 'document', copyType = null, title = 'OliTechs Print', assignmentType = 'document', payload = {}, retryOf = null, persistJob = true, thermalText = null, thermalBase64 = null, printSettings: settingsOverride = null } = {}) {
+export async function printToPrinter(printer, contentHtml, { propertyId, jobType = 'document', copyType = null, title = 'OliTechs Print', assignmentType = 'document', payload = {}, retryOf = null, persistJob = true, thermalText = null, thermalBase64 = null, printSettings: settingsOverride = null, idempotencyKey: idempotencyKeyOverride = null, skipLocalJournal = false, existingServerJobId = null } = {}) {
   if (!printer) return { ok: false, friendlyError: 'Printer not configured.' };
   const text = typeof thermalText === 'string' ? thermalText : htmlToThermalText(contentHtml);
   const printSettings = getPrinterPrintSettings(printer, settingsOverride || {});
@@ -362,11 +363,43 @@ export async function printToPrinter(printer, contentHtml, { propertyId, jobType
     printTarget: claimTarget,
     ...(finalThermalBase64 && finalThermalBase64.length <= 400000 ? { escposBase64: finalThermalBase64 } : {}),
   };
-  let job = null;
-  if (persistJob && propertyId) { job = await createFnbPrintJob({propertyId,printerId:printer.id,assignmentType,jobType,copyType,title,contentHtml,payload:claimablePayload,retryOf}); await updateFnbPrintJob(job.id,propertyId,'printing',null,printer.id); }
+  // Persist locally before any transmission so a browser refresh/restart or a
+  // cloud outage can never lose the ticket before it reaches the printer.
+  let localJournal = null;
+  if (!skipLocalJournal && propertyId) {
+    localJournal = await beginPrintJob({
+      propertyId, printer, assignmentType, jobType, copyType, title, contentHtml, thermalText: text, thermalBase64: finalThermalBase64,
+      payload: claimablePayload, retryOf, idempotencyKey: idempotencyKeyOverride || null,
+    });
+  }
+  let job = existingServerJobId ? { id: existingServerJobId } : null;
+  // Browser reports no network: skip cloud job calls so LAN/agent printing is
+  // never delayed or blocked during an internet outage.
+  const browserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (persistJob && propertyId && !browserOffline) {
+    try {
+      if (existingServerJobId) {
+        await updateFnbPrintJob(existingServerJobId, propertyId, 'printing', null, printer.id);
+      } else {
+        job = await createFnbPrintJob({propertyId,printerId:printer.id,assignmentType,jobType,copyType,title,contentHtml,payload:claimablePayload,retryOf});
+        await updateFnbPrintJob(job.id,propertyId,'printing',null,printer.id);
+        if (localJournal) localJournal = await bindServerPrintJob(localJournal, job.id);
+      }
+    } catch (error) {
+      // Cloud persistence can fail during an internet outage; the LAN printer
+      // must still work. The local durable journal keeps the job and will
+      // create/reconcile the server record when connectivity returns.
+      console.warn('[printService] cloud print job persistence unavailable; continuing with local journal', error);
+    }
+  }
   // One key per queued print job: the id of the fnb_print_jobs row created
-  // above. Reprints create a new row, so they are intentionally not deduplicated.
+  // above (or the stable local journal id while offline). Reprints create a
+  // new row, so they are intentionally not deduplicated; recovery retries
+  // reuse the original key so the agent cannot print the ticket twice.
   const agentOptions = { idempotencyKey: job?.id || null };
+  if (idempotencyKeyOverride || !agentOptions.idempotencyKey) {
+    agentOptions.idempotencyKey = idempotencyKeyOverride || localJournal?.id || null;
+  }
   let result;
   if (printer.connection_type === 'network_ip') {
     result = await directTcpPrint(printer, propertyId, text, 'print', finalThermalBase64, agentOptions);
@@ -396,9 +429,12 @@ export async function printToPrinter(printer, contentHtml, { propertyId, jobType
   const durableStatus = durableJobStatus(outcome);
   // "pending" means the agent already holds this exact job; the row stays
   // 'printing' rather than being written off as a failure.
-  await logPrint(propertyId, printer.id, jobType, copyType, outcome === 'pending' ? 'sending' : durableStatus, result.friendlyError || null);
-  if (job && outcome !== 'pending') { try { await updateFnbPrintJob(job.id,propertyId,durableStatus,result.friendlyError||null,printer.id); } catch (e) { console.warn('[printService] failed to update durable print job',e); } }
-  return {...result,outcome,jobId:job?.id||null,printerId:printer.id||null,printerName:printer.name||null,assignmentType};
+  if (!browserOffline) {
+    await logPrint(propertyId, printer.id, jobType, copyType, outcome === 'pending' ? 'sending' : durableStatus, result.friendlyError || null);
+    if (job && outcome !== 'pending') { try { await updateFnbPrintJob(job.id,propertyId,durableStatus,result.friendlyError||null,printer.id); } catch (e) { console.warn('[printService] failed to update durable print job',e); } }
+  }
+  if (localJournal) await recordPrintOutcome(localJournal, { ...result, outcome, durableStatus });
+  return {...result,outcome,jobId:job?.id||null,localPrintJobId:localJournal?.id||null,printerId:printer.id||null,printerName:printer.name||null,assignmentType};
 }
 
 export async function connectPrinter(printer, propertyId) {

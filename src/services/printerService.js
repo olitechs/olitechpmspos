@@ -47,6 +47,7 @@ export const PrintJobStatus = Object.freeze({
 	PRINTED: 'printed',
 	FAILED: 'failed',
 	RETRYING: 'retrying',
+	UNCERTAIN: 'uncertain',
 });
 
 const DEFAULT_TIMEOUT_MS = 6000;

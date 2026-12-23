@@ -55,3 +55,7 @@ Do not expose the agent on a LAN interface or add arbitrary origins. Browsers ca
 - Windows-installed printers use the Windows spooler through the agent.
 - USB, Bluetooth and serial devices use the browser APIs and require supported Chrome/Edge builds, HTTPS or localhost, and explicit user permission.
 - A successful agent response confirms that bytes were accepted by the socket; it cannot confirm paper actually emerged from the printer.
+
+## Offline print recovery
+
+The app persists every print job to a durable local journal before cloud/agent transmission, detects printer/agent reachability, auto-retries eligible failed jobs with bounded backoff, and reconciles pending/interrupted/uncertain outcomes without blindly reprinting. See `docs/OFFLINE_FIRST_RESILIENCE.md` for the full recovery states, controlled confirmation flow, and real-device LAN recovery acceptance steps.

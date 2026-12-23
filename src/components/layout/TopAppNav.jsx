@@ -3,6 +3,7 @@ import { ExternalLink, LockKeyhole } from 'lucide-react';
 import { MAIN_NAV } from '@/data/modules/navArchitecture';
 import { useAuth } from '@/lib/AuthContext';
 import { canUseApp, getSessionStaff } from '@/services/authService';
+import SyncStatusIndicator from '@/components/offline/SyncStatusIndicator';
 
 const STAFF_SESSION_KEY = 'olitech_active_staff_v2';
 
@@ -65,13 +66,16 @@ export default function TopAppNav({ workspace = 'backoffice' }) {
           );
         })}
       </nav>
-      {showLock && (
-        <button type="button" onClick={lockWorkspace}
-          className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 text-xs font-bold text-[var(--text)] transition hover:bg-[var(--bg)] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
-          aria-label="Lock workspace and return to PIN login" title="Lock workspace">
-          <LockKeyhole size={15}/><span className="hidden sm:inline">Lock</span>
-        </button>
-      )}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <SyncStatusIndicator compact />
+        {showLock && (
+          <button type="button" onClick={lockWorkspace}
+            className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 text-xs font-bold text-[var(--text)] transition hover:bg-[var(--bg)] focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+            aria-label="Lock workspace and return to PIN login" title="Lock workspace">
+            <LockKeyhole size={15}/><span className="hidden sm:inline">Lock</span>
+          </button>
+        )}
+      </div>
     </header>
   );
 }

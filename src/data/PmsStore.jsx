@@ -139,6 +139,21 @@ export function PmsProvider({ children }) {
 		reload();
 	}, [reload]);
 
+	// Automatic module refresh (Realtime events, polling fallback, reconnect and
+	// visibility) reuses the same reload path. Only store data is refreshed; open
+	// reservation/guest forms keep their local draft state.
+	useEffect(() => {
+		if (typeof window === 'undefined') return undefined;
+		const onRefresh = (event) => {
+			const module = event?.detail?.module;
+			if (['rooms', 'housekeeping', 'reservations', 'guests', 'folio', 'dashboard'].includes(module)) {
+				reload().catch(() => {});
+			}
+		};
+		window.addEventListener('olitechs:refresh-module', onRefresh);
+		return () => window.removeEventListener('olitechs:refresh-module', onRefresh);
+	}, [reload]);
+
 	useEffect(() => {
 		if (!propertyId) return undefined;
 		const channel = supabase
