@@ -147,14 +147,14 @@ export default function RoomPanel({ room, onClose }) {
 							<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Guest name *</label>
 							<input
 								value={name} onChange={(e) => setName(e.target.value)}
-								className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none"
+								className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 								style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}
 							/>
 
 							<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Phone *</label>
 							<input
 								value={phone} onChange={(e) => setPhone(e.target.value)}
-								className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none"
+								className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 								style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}
 							/>
 
@@ -163,7 +163,7 @@ export default function RoomPanel({ room, onClose }) {
 									<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Check-in *</label>
 									<input
 										type="date" value={checkIn} onChange={(e) => setCheckIn(e.target.value)}
-										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none"
+										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 										style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}
 									/>
 								</div>
@@ -171,7 +171,7 @@ export default function RoomPanel({ room, onClose }) {
 									<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Check-out *</label>
 									<input
 										type="date" value={checkOut} onChange={(e) => setCheckOut(e.target.value)}
-										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none"
+										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 										style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}
 									/>
 								</div>
@@ -182,7 +182,7 @@ export default function RoomPanel({ room, onClose }) {
 									<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Party size</label>
 									<input
 										type="number" min="1" value={partySize} onChange={(e) => setPartySize(e.target.value)}
-										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none"
+										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 										style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}
 									/>
 								</div>
@@ -191,7 +191,7 @@ export default function RoomPanel({ room, onClose }) {
 									<input
 										type="number" min="0" value={rate} onChange={(e) => setRate(e.target.value)}
 										placeholder="KES"
-										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none"
+										className="w-full px-3 py-2.5 rounded-lg text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 										style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}
 									/>
 								</div>

@@ -20,6 +20,24 @@ test('service definition starts with Windows and restarts after a failure', asyn
   assert.ok(!/<password|<username/i.test(xml), 'the service definition must not contain credentials');
 });
 
+test('the preload is a single --import=<url> argument so paths with spaces survive WinSW', async () => {
+  const xml = await read('./service/OliTechsPrintAgent.xml.template');
+  assert.match(xml, /<arguments>--import="\{\{INSTRUMENT_SCRIPT\}\}" "{{AGENT_SCRIPT}}"<\/arguments>/);
+  // A quoted separate argument is split at the space decoded from %20 when the
+  // install directory is "C:\Program Files\...", so Node exits before /health.
+  assert.doesNotMatch(xml, /--import \{\{INSTRUMENT_SCRIPT\}\}/);
+});
+
+test('XML comments contain no double hyphen, which WinSW rejects', async () => {
+  const xml = await read('./service/OliTechsPrintAgent.xml.template');
+  const comments = [...xml.matchAll(/<!--[\s\S]*?-->/g)].map((match) => match[0]);
+  assert.ok(comments.length > 0, 'the template must keep its explanatory comments');
+  for (const comment of comments) {
+    const body = comment.slice(4, -3);
+    assert.ok(!body.includes('--'), `invalid XML comment content: ${body}`);
+  }
+});
+
 test('install script renders the template, sets SCM recovery and removes the legacy task', async () => {
   const script = await read('./service/install-service.ps1');
   assert.match(script, /OliTechsPrintAgent\.xml\.template/);
@@ -30,7 +48,48 @@ test('install script renders the template, sets SCM recovery and removes the leg
   assert.match(script, /Start-Service -Name \$ServiceId/);
   assert.match(script, /Unregister-ScheduledTask -TaskName \$LegacyTaskName/);
   assert.match(script, /Invoke-RestMethod -Uri 'http:\/\/127\.0\.0\.1:8631\/health'/);
+  assert.match(script, /function ConvertTo-FileUrl/);
+  assert.match(script, /ConvertTo-FileUrl -Path \$InstrumentScript/);
+  assert.ok(script.includes("$xml.Replace('{{AGENT_SCRIPT}}', $escape.Invoke($AgentScript))"), 'the main entry point stays a Windows path');
+  assert.ok(!/ConvertTo-FileUrl -Path \$AgentScript/.test(script), 'the main entry point must not be rendered as a URL');
   assert.ok(!/Invoke-WebRequest[\s\S]*DownloadString/.test(script), 'the installer must not download and run code');
+});
+
+test('install logging uses the transcript instead of reopening the log file', async () => {
+  const script = await read('./service/install-service.ps1');
+  assert.match(script, /function Write-InstallLog/);
+  assert.match(script, /if \(\$script:InstallTranscriptStarted\)[\s\S]*?Write-Host \$line/);
+  const directOpens = script.match(/Out-File -FilePath \$InstallLogPath/g) || [];
+  assert.equal(directOpens.length, 1, 'only the no-transcript fallback may open the log directly');
+});
+
+test('support can add one trusted app origin to an installed service', async () => {
+  const script = await read('./service/set-allowed-origin.ps1');
+  assert.match(script, /\[Parameter\(Mandatory = \$true\)\]\[string\]\$Origin/);
+  assert.match(script, /Test-ExactHttpOrigin/);
+  assert.match(script, /PRINT_AGENT_ALLOWED_ORIGINS/);
+  assert.match(script, /Restart-Service -Name 'OliTechsPrintAgent'/);
+  assert.match(script, /The allowed-origin entry was not saved/);
+  assert.match(script, /Service config now allows/);
+  assert.match(script, /health\.allowedOrigins/);
+  assert.ok(!/Remove-Item|Set-Service -StartupType Disabled/.test(script), 'the fix must not uninstall or disable the agent');
+});
+
+test('the support script keeps previously allowed origins when adding one', async () => {
+  const script = await read('./service/set-allowed-origin.ps1');
+  assert.match(script, /existingValue -split ','/);
+  assert.match(script, /\$origins -notcontains \$value/);
+  assert.match(script, /\$origins -join ','/);
+  assert.match(script, /\[System\.Net\.WebUtility\]::HtmlDecode/);
+  // SecurityElement has no Unescape() in Windows PowerShell 5.1.
+  assert.doesNotMatch(script, /SecurityElement\]::Unescape/);
+  assert.doesNotMatch(script, /Service config now allows: https:\/\/olitechpmspos\.vercel\.app, \$Origin/);
+});
+
+test('a fresh install allows both www and apex app origins', async () => {
+  const script = await read('./service/install-service.ps1');
+  assert.match(script, /New-Object System\.UriBuilder\(\$candidate\)/);
+  assert.match(script, /StartsWith\('www\.'/);
 });
 
 test('uninstall keeps printer data unless deletion is explicitly requested', async () => {

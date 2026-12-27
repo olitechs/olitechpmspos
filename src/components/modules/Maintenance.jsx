@@ -82,7 +82,7 @@ function MaintenanceInner() {
 
 					<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Room (optional)</label>
 					<select value={roomId} onChange={(e) => setRoomId(e.target.value)}
-						className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none"
+						className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 						style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}>
 						<option value="">General / not room-specific</option>
 						{(pms?.rooms || []).map((r) => (
@@ -92,12 +92,12 @@ function MaintenanceInner() {
 
 					<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Issue *</label>
 					<textarea value={issue} onChange={(e) => setIssue(e.target.value)} rows={3}
-						className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none"
+						className="w-full px-3 py-2.5 rounded-lg mb-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 						style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }} />
 
 					<label className="block text-xs font-semibold mb-1" style={{ color: NAVY }}>Priority</label>
 					<select value={priority} onChange={(e) => setPriority(e.target.value)}
-						className="w-full px-3 py-2.5 rounded-lg mb-4 text-sm outline-none"
+						className="w-full px-3 py-2.5 rounded-lg mb-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
 						style={{ background: SURFACE2, border: `1.5px solid ${BORDER}`, color: NAVY }}>
 						<option value="low">Low</option>
 						<option value="medium">Medium</option>

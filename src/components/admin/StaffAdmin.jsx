@@ -73,7 +73,7 @@ export default function StaffAdmin() {
         ) : (
           rows.map((row, index) => (
             <div key={row.id} className="flex items-center gap-2 px-5 py-2.5" style={{ borderBottom: `1px solid ${BORDER}`, background: index % 2 ? SURFACE2 : SURFACE }}>
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold" style={{ background: `${NAVY}14`, color: NAVY }}>
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold" style={{ background: 'var(--brand-blue-soft)', color: NAVY }}>
                 {initials(row.full_name)}
               </div>
               <div className="min-w-0 flex-1">

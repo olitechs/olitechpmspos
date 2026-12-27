@@ -56,7 +56,7 @@ export const pmsService = {
 		return data || [];
 	},
 	async listPurchaseOrders(propertyId) {
-		const { data, error } = await supabase.from('purchase_orders').select('*, supplier:suppliers(name)').eq('property_id', propertyId).order('purchase_date', { ascending: false });
+		const { data, error } = await supabase.from('purchase_orders').select('*, supplier:suppliers(name,email)').eq('property_id', propertyId).order('purchase_date', { ascending: false });
 		if (error) throw new Error(error.message);
 		return data || [];
 	},
@@ -95,6 +95,9 @@ export const pmsService = {
 		const { data, error } = await supabase.rpc('fn_ensure_inventory_locations', { p_property_id: propertyId });
 		if (error) throw new Error(error.message); return data || [];
 	},
+	// Phase 2: legacy transfer callers remain compatible, but new Stores screens
+	// must use storesService so they receive document numbers, dispatch/receive
+	// confirmation and the full ledger-backed audit trail.
 	async listStockTransfers(propertyId) {
 		const { data, error } = await supabase.from('stock_transfers').select('*, from_location:inventory_locations!stock_transfers_from_location_id_fkey(name), to_location:inventory_locations!stock_transfers_to_location_id_fkey(name)').eq('property_id', propertyId).order('created_at', { ascending: false });
 		if (error) throw new Error(error.message); return data || [];
@@ -124,6 +127,41 @@ export const pmsService = {
 	// The database evaluator is authoritative; the client never computes access.
 	async getMySubscriptionEntitlement() { const {data,error}=await supabase.rpc('fn_get_my_subscription_entitlement'); if(error) throw new Error(error.message); return data||null; },
 	async getMySubscriptionOverview() { const {data,error}=await supabase.rpc('fn_get_my_subscription_overview'); if(error) throw new Error(error.message); return Array.isArray(data) ? (data[0] || null) : data; },
+	async requestSubscriptionRenewal(input) {
+		// Accept a bare property id for the legacy renewal caller and a structured
+		// payload from the shared subscribe/upgrade/renew form.
+		const payload=typeof input==='string'?{propertyId:input}:(input||{});
+		const body={
+			property_id:payload.propertyId||payload.property_id,
+			request_kind:payload.requestKind||payload.request_kind||'renewal',
+			package_name:payload.packageName||payload.package_name||null,
+			billing_cycle:payload.billingCycle||payload.billing_cycle||null,
+			phone:payload.phone||null,
+			notes:payload.notes||null,
+		};
+		const {data,error}=await supabase.functions.invoke('subscription-renewal-request',{body});
+		if(error) { let message=error.message || 'Could not send the subscription request.'; try { const response=await error.context?.json(); message=response?.error || message; } catch {} throw new Error(message); }
+		if(data?.error) throw new Error(data.error);
+		return data||null;
+	},
+	// Public homepage demo enquiry. This intentionally uses a different Edge
+	// Function from the authenticated owner/admin subscription request flow.
+	async requestDemo(input) {
+		const payload=input||{};
+		const body={
+			full_name:payload.fullName||payload.full_name||null,
+			email:payload.email||null,
+			property_name:payload.propertyName||payload.property_name||null,
+			phone:payload.phone||null,
+			package_name:payload.packageName||payload.package_name||null,
+			billing_cycle:payload.billingCycle||payload.billing_cycle||null,
+			notes:payload.notes||null,
+		};
+		const {data,error}=await supabase.functions.invoke('public-demo-request',{body});
+		if(error) { let message=error.message || 'Could not send the demo request.'; try { const response=await error.context?.json(); message=response?.error || message; } catch {} throw new Error(message); }
+		if(data?.error) throw new Error(data.error);
+		return data||null;
+	},
 	async getSubscriptionAccess(propertyId,module) { const {data,error}=await supabase.rpc('fn_subscription_access',{p_property_id:propertyId,p_module:module}); if(error) throw new Error(error.message); return data||{allowed:false}; },
 	async upsertSubscription({propertyId,planCode,status,trialEndsAt=null,currentPeriodEndsAt=null,graceEndsAt=null,enabledModules=[]}) { const {data,error}=await supabase.rpc('fn_upsert_subscription',{p_property_id:propertyId,p_plan_code:planCode,p_status:status,p_trial_ends_at:trialEndsAt,p_current_period_ends_at:currentPeriodEndsAt,p_grace_ends_at:graceEndsAt,p_enabled_modules:enabledModules}); if(error) throw new Error(error.message); return data; },
 	async listSubscriptionEvents(propertyId) { const {data,error}=await supabase.from('subscription_events').select('*').eq('property_id',propertyId).order('created_at',{ascending:false}).limit(100); if(error) throw new Error(error.message); return data||[]; },
@@ -325,7 +363,7 @@ export const pmsService = {
 	},
 
 	async listFolioEmployees(propertyId) {
-		const { data, error } = await supabase.from('staff').select('id,full_name,user_id').eq('property_id', propertyId).eq('is_active', true).order('full_name');
+		const { data, error } = await supabase.from('staff_directory').select('id,full_name,user_id').eq('property_id', propertyId).eq('is_active', true).order('full_name');
 		if (error) throw new Error(error.message);
 		return data || [];
 	},
@@ -608,9 +646,41 @@ export const pmsService = {
 		return data;
 	},
 	async listReceiptsForReservation(reservationId) {
-		const { data, error } = await supabase.from('pos_receipts').select('*').eq('reservation_id', reservationId).order('created_at', { ascending: false });
-		if (error) throw new Error(error.message);
-		return data || [];
+		if (!reservationId) return [];
+		const [directResult, allocationResult] = await Promise.all([
+			supabase.from('pos_receipts').select('*').eq('reservation_id', reservationId).order('created_at', { ascending: false }),
+			supabase.from('pos_receipt_payments').select('receipt_id').eq('reservation_id', reservationId),
+		]);
+		if (directResult.error) throw new Error(directResult.error.message);
+		if (allocationResult.error) throw new Error(allocationResult.error.message);
+		const directRows = directResult.data || [];
+		const linkedIds = [...new Set((allocationResult.data || []).map((row) => row.receipt_id).filter(Boolean))];
+		const directIds = new Set(directRows.map((row) => row.id));
+		const additionalIds = linkedIds.filter((id) => !directIds.has(id));
+		let allocationLinkedRows = [];
+		if (additionalIds.length) {
+			const { data, error } = await supabase.from('pos_receipts').select('*').in('id', additionalIds);
+			if (error) throw new Error(error.message);
+			allocationLinkedRows = data || [];
+		}
+		const receipts = [...directRows, ...allocationLinkedRows];
+		if (!receipts.length) return [];
+		const receiptIds = receipts.map((row) => row.id);
+		const { data: paymentRows, error: paymentError } = await supabase
+			.from('pos_receipt_payments')
+			.select('id,receipt_id,property_id,payment_method,amount,reservation_id,folio_charge_id,created_by,created_at')
+			.in('receipt_id', receiptIds)
+			.order('created_at', { ascending: true });
+		if (paymentError) throw new Error(paymentError.message);
+		const paymentsByReceipt = new Map();
+		for (const payment of paymentRows || []) {
+			const list = paymentsByReceipt.get(payment.receipt_id) || [];
+			list.push(payment);
+			paymentsByReceipt.set(payment.receipt_id, list);
+		}
+		return receipts
+			.map((receipt) => ({ ...receipt, pos_receipt_payments: paymentsByReceipt.get(receipt.id) || [] }))
+			.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
 	},
 	async listReceiptsForProperty(propertyId, { limit = 200 } = {}) {
 		const { data, error } = await supabase.from('pos_receipts').select('*').eq('property_id', propertyId).order('created_at', { ascending: false }).limit(limit);
@@ -674,11 +744,15 @@ export const pmsService = {
 	},
 
 	async getOpenCashierShift(propertyId) {
+		if (!propertyId) return null;
+		// A POS shift belongs to the property, not exclusively to the employee
+		// who opened it. Match shiftService.getCurrentShift so every authorised
+		// cashier can settle tables against the active property shift (including
+		// sessions opened by a manager or another cashier).
 		const { data, error } = await supabase
 			.from('cashier_shifts')
 			.select('*')
 			.eq('property_id', propertyId)
-			.eq('opened_by', (await supabase.auth.getUser()).data.user?.id)
 			.eq('status', 'open')
 			.order('opened_at', { ascending: false })
 			.limit(1)

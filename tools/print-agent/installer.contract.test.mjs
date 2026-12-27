@@ -73,10 +73,15 @@ test('a failed service installation is reported to staff, and pairing is skipped
   assert.match(iss, /ewWaitUntilTerminated, Code/);
   assert.match(iss, /if Code <> 0 then/);
   assert.match(iss, /ServiceInstallFailed := True/);
+  assert.match(iss, /function GetCustomSetupExitCode: Integer/);
+  assert.match(iss, /if \(not ServiceInstallFailed\) or \(ServiceInstallExitCode = 0\) then/);
+  assert.match(iss, /Result := ServiceInstallExitCode/);
   assert.match(iss, /mbError, MB_OK/);
   assert.match(iss, /Printing will not work until this is fixed/);
-  assert.match(iss, /Check: ServiceInstalledOk/);
   assert.match(iss, /function ServiceInstalledOk\(\): Boolean/);
+  assert.match(iss, /Check: ShouldOfferPairing/, 'silent installs must not wait for the interactive pairing window');
+  assert.match(iss, /function ShouldOfferPairing\(\): Boolean/);
+  assert.match(iss, /\(not WizardSilent\) and ServiceInstalledOk/);
 });
 
 test('no installer file mentions a service-role key', async () => {
@@ -131,6 +136,11 @@ test('the Windows release workflow verifies inputs, signs, and refuses an unsign
   assert.match(workflow, /SHA256SUMS\.txt/);
   assert.match(workflow, /actions\/upload-artifact/);
   assert.match(workflow, /softprops\/action-gh-release/);
+  assert.match(workflow, /vars\.VITE_SUPABASE_URL/);
+  assert.match(workflow, /vars\.VITE_SUPABASE_ANON_KEY/);
+  assert.match(workflow, /vars\.PRINT_AGENT_APP_ORIGIN/);
+  assert.match(workflow, /'-SupabaseUrl', \$env:SUPABASE_URL/);
+  assert.match(workflow, /'-AppOrigin', \$env:APP_ORIGIN/);
   assert.ok(!/service_role/i.test(workflow), 'the release workflow must not handle a service-role key');
   assert.ok(!/BEGIN [A-Z ]*PRIVATE KEY/.test(workflow), 'no private key material may be committed');
 });
@@ -142,6 +152,22 @@ test('the installer payload mirrors the repository layout the agent imports from
   assert.match(build, /Join-Path \$RepoRoot 'src\\services\\escposJob\.js'/);
   assert.match(build, /Filter '\*\.test\.mjs'/);
   assert.match(build, /agent-config\.json/);
+  assert.match(build, /\[string\]\$AppOrigin/);
+  assert.match(build, /\$publicConfig = @{ appOrigin = \$AppOrigin }/);
+  assert.match(build, /Test-ExactHttpOrigin/);
+});
+
+test('runtime dependencies are staged outside the app so npm cannot recursively install the PMS project', async () => {
+  const build = await read('./installer/build-installer.ps1');
+
+  assert.ok(build.includes("$depsDir = Join-Path $DistRoot 'agent-runtime'"));
+  assert.ok(build.includes("Copy-Item -Path (Join-Path $AgentDir 'package.json') -Destination (Join-Path $depsDir 'package.json') -Force"));
+  assert.ok(build.includes('Push-Location $depsDir'));
+  assert.ok(build.includes('& $npm.Source install --omit=dev --no-audit --no-fund'));
+  assert.ok(build.includes("$selfLink = Join-Path $stagedModules 'olitechs-pms-pos'"));
+  assert.ok(build.includes('if (Test-Path $selfLink) { Remove-Item -Path $selfLink -Recurse -Force }'));
+  assert.ok(build.includes('Copy-Item -Path $stagedModules -Destination $agentModules -Recurse -Force'));
+  assert.ok(!build.includes('--prefix $agentDest'), 'npm must not install inside the staged app');
 });
 
 test('pairing configuration is injected as environment entries, never credentials', async () => {
@@ -156,6 +182,32 @@ test('pairing configuration is injected as environment entries, never credential
   assert.match(install, /\$xml\.Replace\('\{\{ENV_ENTRIES\}\}', \$envEntries\)/);
   assert.match(install, /name=`"SUPABASE_URL`" value=`"\$escapedUrl`"/);
   assert.match(install, /VITE_SUPABASE_ANON_KEY/);
+  assert.match(install, /\[string\]\$AppOrigin/);
+  assert.match(install, /Test-ExactHttpOrigin/);
+  assert.match(install, /name=`"PRINT_AGENT_ALLOWED_ORIGINS`" value=`"\$escapedOrigins`"/);
   assert.ok(!/service_role_key/i.test(install), 'the workstation installer must not accept a service-role key');
   assert.match(install, /Pairing:  available/, 'the installer must tell staff how to pair');
+});
+
+
+test('the Windows release is gated on silent install, health, uninstall, and failure smoke tests', async () => {
+  const workflow = await read('../../.github/workflows/print-agent-release.yml');
+  const smoke = await read('./installer/windows-smoke-test.ps1');
+  const smokeStep = workflow.indexOf('Windows installer install/uninstall smoke tests');
+  const artifactStep = workflow.indexOf('actions/upload-artifact');
+  const publishStep = workflow.indexOf('Publish GitHub Release');
+
+  assert.ok(smokeStep >= 0, 'the release workflow must invoke the Windows smoke tests');
+  assert.ok(artifactStep > smokeStep, 'artifact upload must follow successful smoke tests');
+  assert.ok(publishStep > smokeStep, 'release publishing must follow successful smoke tests');
+  assert.match(workflow, /success\(\) && steps\.sums\.outputs\.signed/);
+  assert.match(smoke, /\/VERYSILENT \/SUPPRESSMSGBOXES/);
+  assert.match(smoke, /ExpectedState 'Running'/);
+  assert.match(smoke, /127\.0\.0\.1:8631\/health/);
+  assert.match(smoke, /successful-uninstall\.log/);
+  assert.match(smoke, /ExpectedState 'Absent'/);
+  assert.match(smoke, /DForceServiceInstallFailure/);
+  assert.match(smoke, /failureOutputRoot = Join-Path \$logRoot 'failure-build'/);
+  assert.match(smoke, /failureCode -ne 0/);
+  assert.match(smoke, /\$global:LASTEXITCODE = 0/, 'cleanup diagnostics must not fail a passing smoke run');
 });

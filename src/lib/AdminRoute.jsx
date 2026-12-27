@@ -7,7 +7,7 @@ export default function AdminRoute() {
   const { user, isLoadingAuth, authChecked } = useAuth();
   const location = useLocation();
 
-  if (isLoadingAuth || !authChecked) {
+  if ((isLoadingAuth && !user) || !authChecked) {
     return <div className="fixed inset-0 flex items-center justify-center"><div className="w-8 h-8 border-4 border-[var(--border)] border-t-[var(--primary)] rounded-full animate-spin" /></div>;
   }
 
@@ -17,7 +17,7 @@ export default function AdminRoute() {
   const propertyAdmin = ['owner', 'admin', 'manager'].includes(String(user?.propertyRole || '').toLowerCase());
   const staffAdmin = ['hotel_admin', 'super_admin', 'fb_manager'].includes(String(user?.staff?.role || '').toLowerCase());
 
-  const platformOnlyPaths = ['/admin/properties', '/admin/audit-log', '/admin/usage', '/admin/users', '/admin/recovery'];
+  const platformOnlyPaths = ['/admin/properties', '/admin/audit-log', '/admin/subscription-requests', '/admin/usage', '/admin/users', '/admin/recovery'];
   const isPlatformOnlyPath = platformOnlyPaths.some((path) =>
     location.pathname === path || location.pathname.startsWith(`${path}/`)
   );

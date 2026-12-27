@@ -1,11 +1,14 @@
 import { getPrinterPrintSettings } from '@/services/printerPrintSettings';
 import { testConnection as testBrowserPrinterConnection, pairUsbDevice, pairBluetoothDevice, pairSerialDevice, sendPrintJob as sendBrowserPrintJob, buildTestPageText, PrinterStatus } from '@/services/printerService';
 import { supabase } from '@/lib/supabaseClient';
-import { buildOrderTicketText, buildUnsettledReceiptText, buildFinalReceiptText, toEscPosPayload, thermalTextToHtml } from '@/services/printTemplates';
+import { buildOrderTicketText, buildUnsettledReceiptText, buildFinalReceiptText, buildShiftReportText, buildShiftPreviewText, buildVoidTicketText, toEscPosPayload, thermalTextToHtml } from '@/services/printTemplates';
 import { getPrintColor } from '@/utils/printTheme';
 import { classifyAgentPrintOutcome, copiesToPrint, durableJobStatus, outcomeAffectsConnection, summarizePrintOutcomes } from '@/services/printOutcomeCore';
 import { planDepartmentTickets, printersForDepartment } from '@/services/printDepartmentRoutingCore';
 import { beginPrintJob, bindServerPrintJob, recordPrintOutcome } from '@/offline/printJournal';
+import { resolveReceiptDocumentPresentation } from '@/services/receiptDocumentCore';
+import { agentBaseCandidates, AGENT_ORIGIN_BLOCKED_CODE, AGENT_UNAVAILABLE_CODE, describeAgentFailure, probeAgentReachable } from '@/services/printAgentRoutingCore';
+import { pickRetryPrinter } from '@/services/printRetryCore';
 
 const normalizeNetworkEndpoint = (value, fallbackPort = 9100) => {
   let host = String(value || '').trim();
@@ -49,24 +52,11 @@ export async function getAssignments(propertyId) {
 
 async function resolveRetryPrinter(job, propertyId) {
   if (!propertyId) return null;
-  const printers = await getPrinters(propertyId);
-  const assignments = await getAssignments(propertyId);
-  const original = job?.printer_id ? printers.find((printer) => printer.id === job.printer_id) : null;
-  const fallbackIds = assignments
-    .filter((assignment) => assignment.assignment_type === job?.assignment_type)
-    .map((assignment) => assignment.printer_id);
-  const assignedPrinters = fallbackIds
-    .map((id) => printers.find((printer) => printer.id === id))
-    .filter(Boolean);
-  // Prefer the original target when it has a verified live connection. If it
-  // is offline, fail over to another assigned printer that has been verified
-  // connected; only retry the original as a last resort when no fallback is
-  // known to be online.
-  if (original && original.is_online !== false && original.last_status === 'connected') return original;
-  const fallback = assignedPrinters.find((printer) =>
-    printer.id !== original?.id && printer.is_online === true && printer.last_status === 'connected'
-  );
-  return fallback || original || assignedPrinters.find((printer) => printer.is_online !== false) || null;
+  const [printers, assignments] = await Promise.all([getPrinters(propertyId), getAssignments(propertyId)]);
+  // Recorded offline state is a hint, not a refusal: a retry is how the app
+  // learns that the agent came back. The pure picker also tolerates legacy
+  // assignment_type spellings and jobs whose printer row is no longer present.
+  return pickRetryPrinter({ job, printers, assignments });
 }
 
 // PostgreSQL text/JSONB cannot store NUL or unpaired UTF-16 surrogates.
@@ -152,7 +142,6 @@ async function updatePrinterTransportStatus(printer, propertyId, status, errorMe
 }
 
 async function localAgentRequest(printer, propertyId, path, text = '', escposBase64 = null, options = {}) {
-  const base = normalizeAgentUrl(printer.agent_url || printer.agentUrl);
   const endpoint = normalizeNetworkEndpoint(printer.ip_address || printer.host, printer.port || 9100);
   // The agent uses this key to recognise the same print job arriving twice: a
   // retried request, a double submit or a resend after a timeout. A deliberate
@@ -169,51 +158,75 @@ async function localAgentRequest(printer, propertyId, path, text = '', escposBas
     ...(idempotencyKey ? { idempotencyKey } : {}),
   };
 
+  // Try the saved agent URL, then the standard loopback addresses. A stale
+  // https://.../print-agent value must not make a healthy local agent look dead.
+  const bases = agentBaseCandidates(printer.agent_url || printer.agentUrl);
   const paths = [path, '/api' + path, '/print-agent' + path];
   let last = null;
 
-  for (const candidate of paths) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    try {
-      const response = await fetch(base + candidate, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}),
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data?.ok) return { ok: true, data };
+  for (const base of bases) {
+    for (const candidate of paths) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const response = await fetch(base + candidate, {
+          method: 'POST',
+          // The idempotency key travels in the JSON body; the agent reads it
+          // there. Sending it as a custom header forces x-idempotency-key into
+          // the CORS preflight, which older agents reject, so the browser
+          // blocks the request and the failure looks like a disallowed origin.
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && data?.ok) return { ok: true, data };
 
-      last = {
-        ok: false,
-        code: data?.code || `HTTP_${response.status}`,
-        message: data?.message || 'The local print agent could not print to the configured printer.',
-      };
+        last = {
+          ok: false,
+          code: data?.code || `HTTP_${response.status}`,
+          status: response.status,
+          message: data?.message || 'The local print agent could not print to the configured printer.',
+        };
 
-      if (![404, 405].includes(response.status) && data?.code !== 'NOT_FOUND') break;
-    } catch (error) {
-      last = {
-        ok: false,
-        code: error?.name === 'AbortError' ? 'LOCAL_AGENT_TIMEOUT' : 'LOCAL_AGENT_UNAVAILABLE',
-        message: error?.name === 'AbortError'
-          ? 'The local print agent timed out while connecting to the printer.'
-          : 'The local print agent could not be reached. Start the OliTechs Print Agent on this workstation.',
-      };
-      break;
-    } finally {
-      clearTimeout(timer);
+        if (![404, 405].includes(response.status) && data?.code !== 'NOT_FOUND') break;
+      } catch (error) {
+        last = {
+          ok: false,
+          code: error?.name === 'AbortError' ? 'LOCAL_AGENT_TIMEOUT' : AGENT_UNAVAILABLE_CODE,
+          message: error?.name === 'AbortError'
+            ? 'The local print agent timed out while connecting to the printer.'
+            : 'The local print agent could not be reached.',
+        };
+        break;
+      } finally {
+        clearTimeout(timer);
+      }
     }
+    // A readable agent error (for example PRINTER_NOT_FOUND) is authoritative;
+    // sending the same bytes to another address cannot improve it.
+    if (last && ![AGENT_UNAVAILABLE_CODE, 'LOCAL_AGENT_TIMEOUT', 'NOT_FOUND'].includes(last.code)) break;
   }
 
-  return last || {
-    ok: false,
-    code: 'LOCAL_AGENT_UNAVAILABLE',
-    message: 'The local print agent could not be reached. Start the OliTechs Print Agent on this workstation.',
-  };
+  const origin = globalThis?.location?.origin || '';
+  if (last?.code === 'ORIGIN_NOT_ALLOWED' || last?.status === 403) {
+    return describeAgentFailure({ origin, originReachable: true });
+  }
+  if (!last || [AGENT_UNAVAILABLE_CODE, 'LOCAL_AGENT_TIMEOUT'].includes(last.code)) {
+    // A genuine timeout still means "the agent accepted the job but the
+    // printer did not answer"; do not relabel it as an origin problem.
+    if (last?.code === 'LOCAL_AGENT_TIMEOUT') return last;
+    // A CORS rejection is indistinguishable from a dead agent in a normal
+    // fetch. A no-cors GET /health is readable even when /print is blocked, so
+    // staff are told whether to start the agent or allow the website's origin.
+    let originReachable = false;
+    for (const base of bases) {
+      if (await probeAgentReachable(base)) { originReachable = true; break; }
+    }
+    if (originReachable) return describeAgentFailure({ origin, originReachable: true });
+    return last || describeAgentFailure({ origin, originReachable: false });
+  }
+  return last;
 }
 
 async function directAgentPrint(printer, propertyId, text, path, escposBase64 = null, options = {}) {
@@ -223,9 +236,11 @@ async function directAgentPrint(printer, propertyId, text, path, escposBase64 = 
     const code = result.code || 'LOCAL_AGENT_ERROR';
     const friendly = `[${code}] ${result.message}`;
     // A printer that may already have printed (uncertain), or one the agent is
-    // still working on (pending), is not offline. Only a real transport failure
-    // is allowed to change the printer's recorded connection state.
-    if (outcomeAffectsConnection(outcome)) await updatePrinterTransportStatus(printer, propertyId, 'offline', friendly);
+    // still working on (pending), is not offline. An origin/configuration block
+    // is a browser-to-agent problem, not a printer problem either.
+    if (outcomeAffectsConnection(outcome) && code !== AGENT_ORIGIN_BLOCKED_CODE) {
+      await updatePrinterTransportStatus(printer, propertyId, 'offline', friendly);
+    }
     return { ok:false, status: outcome, friendlyError:friendly, code, transport:'local_agent', outcome };
   }
   await updatePrinterTransportStatus(printer, propertyId, 'connected', null);
@@ -585,30 +600,20 @@ export async function printOrderByCategory(order) {
 }
 
 
-function voidTicketHtml(data) {
-  const area = String(data.category || '').toLowerCase() === 'drinks' ? 'BAR' : 'KITCHEN';
-  const stamp = data.timestamp ? new Date(data.timestamp).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' }) : new Date().toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' });
-  const voidFill = getPrintColor('--print-void');
-  const voidText = getPrintColor('--print-void-foreground');
-  return `<div class="receipt">
-    <div style="background:${voidFill};color:${voidText};padding:10px 4px;text-align:center;font-size:18px;font-weight:900;line-height:1.15">!!! VOID / CANCELLATION !!!<br><span style="font-size:13px">${esc(area)}</span></div>
-    <div class="divider"></div>
-    <div class="bold">Table: ${esc(data.tableNo || '—')} &nbsp;&nbsp; Waiter: ${esc(data.waiterName || '—')}</div>
-    <div>Date: ${esc(stamp)}</div>
-    <div>Check No: ${esc(data.checkNo || '—')}</div>
-    <div class="divider"></div>
-    <div class="bold" style="font-size:14px">VOID ITEM:</div>
-    <div style="margin-top:6px;font-size:13px;font-weight:800">- ${esc(data.item || 'Item')} x ${esc(data.removedQty)}</div>
-    <div style="margin-top:3px">Qty Removed: <b>${esc(data.removedQty)}</b></div>
-    <div>Reason: <b>${esc(data.reason || 'Not specified')}</b></div>
-    <div>Removed by: <b>${esc(data.removedBy || '—')}</b></div>
-    <div>Original: <b>${esc(data.originalQty)}</b> -&gt; Removed: <b>${esc(data.removedQty)}</b> -&gt; Remaining: <b>${esc(data.newQty)}</b></div>
-    <div class="divider"></div>
-    <div class="center bold" style="font-size:10px">CUSTOMER COPY? NO - ${esc(area)} CONTROL ONLY</div>
-    <div class="center bold" style="font-size:10px;margin-top:4px">Cashier Copy - Keep for Audit</div>
-    <div class="divider"></div>
-    <div class="footer bold">Requires Manager Signature __________________</div>
-  </div>`;
+async function loadPrintSettings(propertyId) {
+  if (!propertyId) return {};
+  try {
+    const { data, error } = await supabase
+      .from('property_settings')
+      .select('*')
+      .eq('property_id', propertyId)
+      .maybeSingle();
+    if (error) throw error;
+    return data || {};
+  } catch (error) {
+    console.warn('[printService] property settings unavailable; using print defaults', error);
+    return {};
+  }
 }
 
 function refundTicketHtml(data = {}) {
@@ -636,10 +641,15 @@ export async function printRefundSlip(printer, data = {}) {
 export async function printVoidTicket(printer, data = {}) {
   if (!printer) return { ok:false, friendlyError:'Void printer not configured.' };
   const propertyId = data.propertyId;
+  const settings = data.settings || await loadPrintSettings(propertyId);
+  const thermalText = buildVoidTicketText(data, { printer, settings, center: data.category });
+  const thermalBase64 = await buildLogoEscPosBase64(settings.logo_url, printer, thermalText, {
+    printSettings: getPrinterPrintSettings(printer),
+  });
   const result = await printToPrinter(
     printer,
-    voidTicketHtml(data),
-    { propertyId, jobType:'void', copyType:'control', assignmentType:data.category === 'drinks' ? 'void_drinks_orders' : 'void_food_orders', payload:{voidId:data.voidId||null,voidNumber:data.voidNumber||null}, title:`VOID / CANCELLATION - ${String(data.category || 'food').toUpperCase()}` }
+    thermalTextToHtml(thermalText),
+    { propertyId, jobType:'void', copyType:'control', assignmentType:data.category === 'drinks' ? 'void_drinks_orders' : 'void_food_orders', payload:{voidId:data.voidId||null,voidNumber:data.voidNumber||data.void_number||null}, title:`VOID ORDER - ${String(data.category || 'food').toUpperCase()}`, thermalText, thermalBase64 }
   );
 
   if (data.voidId && propertyId) {
@@ -920,10 +930,25 @@ async function confirmedCopies({ propertyId, jobType, orderNumber = null, shiftI
   }
 }
 
-export async function printReceipt(type, data) {
+export async function printReceipt(type, inputData = {}) {
+  let data = inputData;
   const propertyId = data.propertyId;
-  let settings = data.settings || await (async () => { const { data: row, error } = await supabase.from('property_settings').select('*').eq('property_id', propertyId).maybeSingle(); if(error) throw error; return row; })();
+  const presentation = type === 'RECEIPT' && data.receiptRecord
+    ? resolveReceiptDocumentPresentation(data.receiptRecord)
+    : null;
+  const hasIssuedSnapshot = presentation?.document.snapshotStatus === 'captured';
+  let settings = data.settings || (hasIssuedSnapshot
+    ? presentation.settings
+    : await (async () => {
+      const { data: row, error } = await supabase.from('property_settings').select('*').eq('property_id', propertyId).maybeSingle();
+      if (error) throw error;
+      return row;
+    })());
   if (!settings) return { ok:false, friendlyError:'Receipt company details are not configured.' };
+  if (presentation) {
+    if (hasIssuedSnapshot) settings = { ...settings, ...presentation.settings };
+    data = { ...data, ...presentation.data };
+  }
   if (type === 'UNSETTLED') {
     const { data: vatSettings, error: vatError } = await supabase.from('property_unsettled_receipt_settings').select('*').eq('property_id', propertyId).maybeSingle();
     if (vatError) throw vatError;
@@ -1033,7 +1058,7 @@ export async function printReceipt(type, data) {
         jobType: type,
         copyType: copy.toLowerCase().replaceAll(' ', '_'),
         assignmentType,
-        payload: { orderNumber: data.orderNumber || data.checkNo || null, total: data.total || 0, copy },
+        payload: { orderNumber: data.orderNumber || data.checkNo || null, receiptNumber: data.receiptNumber || null, total: data.total || 0, copy },
         title: (data.recoveryCopy ? 'Historical Receipt - ' : 'Final Receipt - ') + copy,
         thermalText,
         thermalBase64,
@@ -1044,28 +1069,9 @@ export async function printReceipt(type, data) {
   return { ok: summary.ok, outcome: summary.outcome, summary, results };
 }
 
-function shiftReportHtml(data, copyLabel) {
-  const p = data.payments || {};
-  const money = (n) => Number(n || 0).toLocaleString('en-KE',{minimumFractionDigits:2});
-  const row = (label, key) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(label)}</span><span>${money(p[key]?.amount)} (${esc(p[key]?.count || 0)} receipts)</span></div>`;
-  const grossRow = (label, key) => '<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(label)+'</span><span>'+money(data.grossPayments?.[key]?.amount)+'</span></div>';
-  const refundRow = (label, key) => '<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(label)+'</span><span>- '+money(data.refundsByMethod?.[key])+'</span></div>';
-  const stamp = data.shift?.closed_at ? new Date(data.shift.closed_at).toLocaleString('en-KE',{dateStyle:'medium',timeStyle:'short'}) : new Date().toLocaleString('en-KE',{dateStyle:'medium',timeStyle:'short'});
-  return `<div class="receipt"><div class="copy">${esc(copyLabel)}</div>${data.settings?.logo_url ? `<img class="logo" src="${esc(data.settings.logo_url)}">` : ''}<div class="center bold">${esc(data.settings?.property_name || data.propertyName || 'OliTechs PMS + POS')}</div><div class="center">${esc(data.settings?.address_line1 || '')}<br>${esc(data.settings?.address_line2 || '')}<br>${esc(data.settings?.phone || '')}</div><div class="divider"></div><div class="center bold" style="font-size:15px">SHIFT CLOSING REPORT</div><div>Shift No: <b>${esc(data.shift?.shift_no)}</b></div><div>Date: ${esc(new Date(data.shift?.date+'T00:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}))}</div><div>Opened by: ${esc(data.openedBy || 'Staff')}</div><div>Opened at: ${esc(data.shift?.opened_at ? new Date(data.shift.opened_at).toLocaleTimeString('en-KE',{hour:'2-digit',minute:'2-digit'}) : '—')}</div><div>Closed by: ${esc(data.closedBy || 'Staff')}</div><div>Closed at: ${esc(stamp)}</div><div class="divider"></div><div class="bold">OPENING CASH (Float): KES ${money(data.shift?.opening_cash)}</div><div>NET CASH SALES: KES ${money(p.cash?.amount)}</div><div class="section">SALES</div><div>Sales before discount: KES ${money(data.salesBeforeDiscount)}</div><div>Discounts: - KES ${money(data.discountsTotal)}</div><div>VAT: KES ${money(data.vatTotal)}</div><div>Total sales (incl. VAT): KES ${money(data.totalSales)}</div><div class="section">GROSS TENDERS</div>${grossRow('Cash','cash')}${grossRow('M-Pesa','mpesa')}${grossRow('Card Payment','card')}${grossRow('Bank Transfer','bank')}${grossRow('Room Charge','room_charge')}${grossRow('Other','other')}<div class="section">REFUNDS BY METHOD</div>${refundRow('Cash Refunds','cash')}${refundRow('M-Pesa Refunds','mpesa')}${refundRow('Card Refunds','card')}${refundRow('Bank Refunds','bank')}${refundRow('Room Charge Refunds','room_charge')}${refundRow('Other Refunds','other')}<div class="section">NET SALES BY METHOD</div>${row('Cash','cash')}${row('M-Pesa','mpesa')}${row('Card Payment','card')}${row('Bank Transfer','bank')}${row('Room Charge','room_charge')}${row('Other','other')}<div>GROSS SALES: KES ${money(data.grossSales)}</div><div>REFUNDS: - KES ${money(data.refundsTotal)}</div><div>VOIDED RECEIPTS: ${esc(data.voidedOrders?.length || 0)} · KES ${money(data.voidedValue)}</div><div class="total">NET SALES: KES ${money(data.totalSales)}</div><div>TOTAL RECEIPTS: ${esc(data.totalTransactions || 0)}</div><div>GUESTS DINED / COVERS: ${esc(data.totalCovers || 0)}</div><div>ITEMS SOLD (QTY): ${esc(data.itemsSold || 0)}</div><div class="section">ITEM CATEGORY SUMMARY (GROSS)</div><div style="display:flex;justify-content:space-between"><span>Food (${esc(data.categories?.food?.qty || 0)} items)</span><span>KES ${money(data.categories?.food?.amount)}</span></div><div style="display:flex;justify-content:space-between"><span>Drinks (${esc(data.categories?.drinks?.qty || 0)} items)</span><span>KES ${money(data.categories?.drinks?.amount)}</span></div><div class="divider"></div><div class="bold">NET CASH EXPECTED IN DRAWER: KES ${money(data.expectedCash)}</div><div>Cash Entered: KES ${money(data.countedCash)}</div><div>Variance: KES ${money(data.variance)}</div><div>Room Charges Total: KES ${money(p.room_charge?.amount)}</div><div class="divider"></div><div class="footer">Thank you<br>Shift closed at ${esc(stamp)}<br>Generated by OliTechs PMS + POS</div><div class="right bold" style="font-size:9px">Report ID: ${esc(data.reportId || ('RPT-'+String(data.shift?.id || '').slice(0,8).toUpperCase()))}</div><div class="divider"></div><div style="margin-top:10px">Cashier Signature: __________________</div><div style="margin-top:12px">Manager Signature: __________________</div></div>`;
-}
-
-function shiftPreviewHtml(data) {
-  const p = data.payments || {};
-  const money = (n) => Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const row = (label, key) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(label)}</span><span>${money(p[key]?.amount)}</span></div>`;
-  const openedAt = data.shift?.opened_at
-    ? new Date(data.shift.opened_at).toLocaleString('en-KE', { dateStyle: 'medium', timeStyle: 'short' })
-    : '—';
-  const businessDate = data.shift?.date
-    ? new Date(data.shift.date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-    : '—';
-  return `<div class="receipt"><div class="copy">PRE-CLOSE · SHIFT STILL OPEN</div>${data.settings?.logo_url ? `<img class="logo" src="${esc(data.settings.logo_url)}">` : ''}<div class="center bold">${esc(data.settings?.property_name || data.propertyName || 'OliTechs PMS + POS')}</div><div class="center">${esc(data.settings?.address_line1 || '')}<br>${esc(data.settings?.address_line2 || '')}<br>${esc(data.settings?.phone || '')}</div><div class="divider"></div><div class="center bold" style="font-size:15px">LIVE SHIFT SUMMARY</div><div>Shift No: <b>${esc(data.shift?.shift_no || '—')}</b></div><div>Business date: ${esc(businessDate)}</div><div>Opened by: ${esc(data.openedBy || 'Staff')}</div><div>Opened at: ${esc(openedAt)}</div><div class="divider"></div><div class="bold">OPENING CASH FLOAT: KES ${money(data.shift?.opening_cash)}</div><div class="section">PAYMENT SUMMARY</div>${row('Cash','cash')}${row('M-Pesa','mpesa')}${row('Card','card')}${row('Bank transfer','bank')}${row('Room charge','room_charge')}${row('Other','other')}<div class="divider"></div><div>GROSS SALES: KES ${money(data.grossSales)}</div><div>REFUNDS: - KES ${money(data.refundsTotal)}</div><div>VOIDED RECEIPTS: ${esc(data.voidedOrders?.length || 0)} · KES ${money(data.voidedValue)}</div><div class="total">NET SALES TO DATE: KES ${money(data.totalSales)}</div><div>TOTAL RECEIPTS: ${esc(data.totalTransactions || 0)}</div><div>GUEST COVERS: ${esc(data.totalCovers || 0)}</div><div>ITEMS SOLD: ${esc(data.itemsSold || 0)}</div><div class="section">ITEM CATEGORY SUMMARY</div><div style="display:flex;justify-content:space-between"><span>Food · ${esc(data.categories?.food?.qty || 0)} items</span><span>KES ${money(data.categories?.food?.amount)}</span></div><div style="display:flex;justify-content:space-between"><span>Drinks · ${esc(data.categories?.drinks?.qty || 0)} items</span><span>KES ${money(data.categories?.drinks?.amount)}</span></div><div class="divider"></div><div class="bold">EXPECTED CASH IN DRAWER: KES ${money(data.expectedCash)}</div><div class="divider"></div><div class="center bold">NOT A CLOSING REPORT</div><div class="footer">This shift remains open. Totals may change as more sales are posted.<br>Printed ${esc(new Date().toLocaleString('en-KE',{dateStyle:'medium',timeStyle:'short'}))}</div></div>`;
-}
+// Shift reports are rendered by the shared width-aware thermal builders in
+// printTemplates.js. The HTML passed to printToPrinter is only the browser
+// preview of that same fixed-width text.
 
 // A property can assign shift reports to more than one printer (cashier desk,
 // accounts office, ...). Every assigned destination must receive the report;
@@ -1088,15 +1094,23 @@ const SHIFT_REPORT_COPIES = [
 export async function printShiftPreview(shiftData, printerOrPrinters) {
   const printers = normalizePrinters(printerOrPrinters);
   if (!printers.length) return { ok: false, friendlyError: 'Shift report printer not configured.' };
+  const settings = shiftData.settings || await loadPrintSettings(shiftData.propertyId);
+  const report = { ...shiftData, settings };
   const results = [];
   for (const printer of printers) {
-    results.push(await printToPrinter(printer, shiftPreviewHtml(shiftData), {
+    const printSettings = getPrinterPrintSettings(printer, { feedLinesBeforeCut: 3 });
+    const thermalText = buildShiftPreviewText(report, { printer, settings });
+    const thermalBase64 = await buildLogoEscPosBase64(settings.logo_url, printer, thermalText, { printSettings });
+    results.push(await printToPrinter(printer, thermalTextToHtml(thermalText), {
       propertyId: shiftData.propertyId,
       jobType: 'shift_preview',
       copyType: 'pre_close',
       assignmentType: 'shift_reports',
       payload: { shiftId: shiftData.shift?.id || null, preview: true },
       title: 'Live Shift Summary',
+      thermalText,
+      thermalBase64,
+      printSettings,
     }));
   }
   const summary = summarizePrintOutcomes(results);
@@ -1108,6 +1122,8 @@ export async function printShiftReport(shiftData, printerOrPrinters) {
   if (!printers.length) return {ok:false,friendlyError:'Shift report printer not configured.'};
   const propertyId=shiftData.propertyId;
   const shiftId=shiftData.shift?.id||null;
+  const settings = shiftData.settings || await loadPrintSettings(propertyId);
+  const report = { ...shiftData, settings };
   // One assigned printer keeps the cashier + manager pair. With more than one
   // destination each printer receives a single copy, alternating the labels so
   // the cashier copy and the manager/accountant copy are still both produced.
@@ -1122,7 +1138,10 @@ export async function printShiftReport(shiftData, printerOrPrinters) {
     // copy that already reached this printer.
     const done = forceReprint || !shiftId ? [] : await confirmedCopies({propertyId, jobType:'shift_report', shiftId, printerId:copy.printer.id});
     if (done.includes(copy.copyType)) { skippedExisting += 1; continue; }
-    results.push(await printToPrinter(copy.printer,shiftReportHtml(shiftData,copy.label),{propertyId,jobType:'shift_report',copyType:copy.copyType,assignmentType:'shift_reports',payload:{shiftId},title:'Shift Closing Report'}));
+    const printSettings = getPrinterPrintSettings(copy.printer, { feedLinesBeforeCut: 3 });
+    const thermalText = buildShiftReportText(report, { printer: copy.printer, settings, copyLabel: copy.label });
+    const thermalBase64 = await buildLogoEscPosBase64(settings.logo_url, copy.printer, thermalText, { printSettings });
+    results.push(await printToPrinter(copy.printer, thermalTextToHtml(thermalText), {propertyId,jobType:'shift_report',copyType:copy.copyType,assignmentType:'shift_reports',payload:{shiftId},title:'Shift Closing Report',thermalText,thermalBase64,printSettings}));
   }
   if (!results.length) {
     // Nothing was sent because every copy is already on paper. Reporting a
@@ -1156,7 +1175,7 @@ export async function retryFnbPrintJob(jobId,propertyId) {
   const {data:job,error}=await supabase.from('fnb_print_jobs').select('*').eq('id',jobId).eq('property_id',propertyId).single();
   if(error) throw error;
   const printer = await resolveRetryPrinter(job, propertyId);
-  if(!printer) throw new Error(`No available printer is assigned to ${job.assignment_type || 'this print job'}.`);
+  if(!printer) throw new Error(`No printer is available to retry ${job.assignment_type || 'this print job'}. Assign a printer under Settings → Printers, then retry.`);
   // Reuse the ESC/POS bytes that were stored with the job. Re-rendering from
   // HTML loses the logo raster and the single-buffer dithering used by the
   // unsettled bill, so a retry would print a visibly different receipt.

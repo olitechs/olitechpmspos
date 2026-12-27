@@ -16,7 +16,7 @@ const ACTION_BASE = 'inline-flex min-h-11 shrink-0 items-center justify-center g
 const ACTION_NEUTRAL = `${ACTION_BASE} border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--sidebar)]`;
 const ACTION_PRIMARY = `${ACTION_BASE} border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)] hover:bg-[var(--sidebar)]`;
 
-export default function AppHeader({ activeTab, onTabChange, activeTable, onCloseShift, shift, hasOpenShift = false, onOpenShifts, onManageMenu, onOpenSettings, propertyName }) {
+export default function AppHeader({ activeTab, onTabChange, activeTable, onCloseShift, shift, hasOpenShift = false, onOpenShifts, onManageMenu, onOpenSettings, onSignOut, propertyName }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     // Keep the header clock live: re-render on a short interval so the POS never shows a frozen time.
@@ -78,6 +78,11 @@ export default function AppHeader({ activeTab, onTabChange, activeTable, onClose
             <LogOut size={16} aria-hidden="true" /> <span className="hidden sm:inline">Close Shift</span>
           </button>
         )}
+        {onSignOut && (
+          <button type="button" onClick={onSignOut} className={ACTION_NEUTRAL} aria-label="Sign out of POS">
+            <LogOut size={16} aria-hidden="true" /> <span>Sign Out</span>
+          </button>
+        )}
         <div className="hidden text-right md:block">
           <div className="font-mono text-sm font-bold tabular-nums text-[var(--primary)]">{timeStr}</div>
           <div className="text-xs text-[var(--text-muted)]">{dateStr}</div>
@@ -85,16 +90,14 @@ export default function AppHeader({ activeTab, onTabChange, activeTable, onClose
       </div>
     </header>
     {!hasOpenShift && (
-      <button
-        type="button"
-        onClick={() => onOpenShifts?.()}
-        className="flex min-h-11 w-full items-center justify-center gap-2 border-b border-[var(--danger)] bg-[var(--danger-soft)] px-4 py-2 text-sm font-bold text-[var(--danger-text)] transition-colors hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--danger)]"
-        aria-label="No shift is open. Sales are blocked until you open one. Open shift management."
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex min-h-11 w-full items-center justify-center gap-2 border-b border-[var(--danger)] bg-[var(--danger-soft)] px-4 py-2 text-sm font-bold text-[var(--danger-text)]"
       >
         <span aria-hidden="true">●</span>
         No shift is open. Sales are blocked until you open one.
-        <span aria-hidden="true">→</span>
-      </button>
+      </div>
     )}
     </>
   );

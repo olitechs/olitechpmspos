@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import { usePms } from '@/data/PmsStore';
 import { useAuth } from '@/lib/AuthContext';
+import { hasPermissionCode } from '@/services/authService';
 import { pmsService } from '@/services/pmsService';
+import { getDashboardRoomStats } from './dashboardRoomStats';
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -24,11 +26,11 @@ import { pmsService } from '@/services/pmsService';
 
 const TZ = 'Africa/Nairobi';
 const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d); // YYYY-MM-DD
-const sameDay = (value, key) => String(value || '').slice(0, 10) === key;
 const kes = (n) => `KES ${Number(n || 0).toLocaleString('en-KE')}`;
 
 const ROOM_GROUPS = [
   { key: 'occupied', label: 'Occupied', color: 'var(--stay-occupied)', statuses: ['occupied'] },
+  { key: 'booked', label: 'Booked', color: 'var(--primary)', statuses: ['booked'] },
   { key: 'available', label: 'Vacant clean', color: 'var(--room-clean)', statuses: ['available'] },
   { key: 'dirty', label: 'Vacant dirty', color: 'var(--room-dirty)', statuses: ['dirty', 'cleaning'] },
   { key: 'ooo', label: 'Out of order', color: 'var(--stay-closed)', statuses: ['maintenance', 'out_of_service', 'blocked'] },
@@ -162,10 +164,10 @@ export default function Dashboard({ onNavigateToPOS, onNavigateToRooms, onNaviga
   const [summaryUnavailable, setSummaryUnavailable] = useState(false);
   const summaryFailureRef = React.useRef(false);
 
-  const load = useCallback(async ({ force = false } = {}) => {
+  const load = useCallback(async ({ force = false, background = false } = {}) => {
     if (!propertyId) return;
     if (force) summaryFailureRef.current = false;
-    setReportLoading(true);
+    if (!background) setReportLoading(true);
     const summaryTask = summaryFailureRef.current
       ? Promise.reject(new Error('Daily POS summary is unavailable until manually refreshed.'))
       : (async () => {
@@ -196,7 +198,10 @@ export default function Dashboard({ onNavigateToPOS, onNavigateToRooms, onNaviga
       return undefined;
     }
     load();
-    const timer = window.setInterval(load, 30000);
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      load({ background: true });
+    }, 30000);
     return () => window.clearInterval(timer);
   }, [propertyId, load]);
 
@@ -206,20 +211,10 @@ export default function Dashboard({ onNavigateToPOS, onNavigateToRooms, onNaviga
   const reservations = pms?.reservations || [];
   const pmsLoading = !!pms?.loading;
 
-  const fo = useMemo(() => {
-    const counts = Object.fromEntries(ROOM_GROUPS.map((g) => [g.key, 0]));
-    rooms.forEach((room) => {
-      const group = ROOM_GROUPS.find((g) => g.statuses.includes(room.status));
-      if (group) counts[group.key] += 1;
-    });
-    const sellable = rooms.length - counts.ooo;
-    const occupancy = sellable > 0 ? Math.round((counts.occupied / sellable) * 100) : 0;
-    const arrivals = reservations.filter((r) => r.status === 'booked' && sameDay(r.arrival, today));
-    const departures = reservations.filter((r) => r.status === 'checked-in' && sameDay(r.departure, today));
-    const inHouse = reservations.filter((r) => r.status === 'checked-in');
-    const inHouseGuests = inHouse.reduce((sum, r) => sum + (Number(r.partySize) || 1), 0);
-    return { counts, sellable, occupancy, arrivals, departures, inHouse, inHouseGuests, total: rooms.length };
-  }, [rooms, reservations, today]);
+  const fo = useMemo(
+    () => getDashboardRoomStats(rooms, reservations, today),
+    [rooms, reservations, today]
+  );
 
   /* ---- POS figures ---- */
   const revenue = Number(summary?.total_revenue || 0);
@@ -261,6 +256,14 @@ export default function Dashboard({ onNavigateToPOS, onNavigateToRooms, onNaviga
             >
               <RefreshCw size={14} aria-hidden="true" className={reportLoading ? 'animate-spin' : ''} /> Refresh
             </button>
+            {hasPermissionCode(user, 'stores.requisition.create') ? (
+              <Link
+                to="/stores/request-stock"
+                className="global-secondary-button inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium"
+              >
+                Request stock
+              </Link>
+            ) : null}
             <button
               type="button"
               onClick={goPOS}
@@ -285,7 +288,7 @@ export default function Dashboard({ onNavigateToPOS, onNavigateToRooms, onNaviga
             label="Occupancy"
             icon={BedDouble}
             value={dash(`${fo.occupancy}%`)}
-            sub={dash(`${fo.counts.occupied} of ${fo.sellable} rooms sold`)}
+            sub={dash(`${fo.soldToday} of ${fo.sellable} rooms sold`)}
             onClick={goRooms}
           />
           <Kpi

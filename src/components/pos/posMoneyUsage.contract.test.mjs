@@ -46,6 +46,6 @@ test('the shift summary tiles show money and counts differently', () => {
   // Receipts, covers and item counts are integer counts: no KES prefix.
   assert.match(modal, /formatKes\(v\)/);
   assert.match(modal, /v\.toLocaleString\('en-KE'\)/);
-  // The variance tolerance is stated once, in the manager-approval sentence.
-  assert.match(modal, /Manager approval is required above \{formatKes\(varianceThreshold\)\}/);
+  // The server-enforced variance policy is stated once, in the close-shift copy.
+  assert.match(modal, /A variance above \{formatKes\(varianceThreshold\)\} must be closed by a manager account\./);
 });

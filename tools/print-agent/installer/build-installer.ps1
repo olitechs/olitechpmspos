@@ -10,6 +10,9 @@ param(
   [string]$InnoSetupPath = '',
   [string]$SupabaseUrl = '',
   [string]$SupabaseAnonKey = '',
+  # Exact browser origin allowed to send printer commands to the local agent.
+  # Keep the production default; pass a custom deployment origin when building.
+  [string]$AppOrigin = '',
   # Signing: provide either a certificate already installed in the store, or a
   # PFX. Without one the build only produces an internal, clearly marked unsigned
   # artifact.
@@ -42,6 +45,20 @@ if (-not $Version) {
   if ($agentVersionLine) { $Version = $agentVersionLine.Matches[0].Groups[1].Value } else { $Version = '0.0.0-dev' }
 }
 Write-Host "Building OliTechs Print Agent installer $Version" -ForegroundColor Cyan
+
+function Test-ExactHttpOrigin {
+  param([string]$Origin)
+  if (-not $Origin) { return $false }
+  try {
+    $uri = [Uri]$Origin
+    if ($uri.Scheme -notin @('http', 'https')) { return $false }
+    if ($uri.UserInfo -or $uri.Query -or $uri.Fragment) { return $false }
+    if ($uri.AbsolutePath -notin @('', '/')) { return $false }
+    return ($uri.AbsoluteUri.TrimEnd('/') -eq $Origin.Trim().TrimEnd('/'))
+  } catch {
+    return $false
+  }
+}
 
 function Resolve-Tool([string]$Explicit, [string[]]$Candidates, [string]$Label) {
   if ($Explicit) {
@@ -103,8 +120,30 @@ Copy-Item -Path (Join-Path $AgentDir '*') -Destination $agentDest -Recurse -Forc
 $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
 if (-not $npm) { $npm = Get-Command npm -ErrorAction SilentlyContinue }
 if (-not $npm) { throw 'npm was not found. Install Node.js 20 or newer on the build computer before creating the Print Agent installer.' }
-& $npm.Source install --omit=dev --no-audit --no-fund --prefix $agentDest
-if ($LASTEXITCODE -ne 0) { throw "Installing Print Agent runtime dependencies failed (exit code $LASTEXITCODE)." }
+
+# Stage dependencies in an isolated directory. Running npm from the repository
+# root, or inside the staged app, can make npm treat the enclosing PMS project
+# as a dependency and recursively install node_modules/olitechs-pms-pos. That
+# produces paths too long for Inno Setup and bloats the installer.
+$depsDir = Join-Path $DistRoot 'agent-runtime'
+if (Test-Path $depsDir) { Remove-Item -Path $depsDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $depsDir | Out-Null
+Copy-Item -Path (Join-Path $AgentDir 'package.json') -Destination (Join-Path $depsDir 'package.json') -Force
+Push-Location $depsDir
+try {
+  & $npm.Source install --omit=dev --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw "Installing Print Agent runtime dependencies failed (exit code $LASTEXITCODE)." }
+} finally {
+  Pop-Location
+}
+$stagedModules = Join-Path $depsDir 'node_modules'
+if (-not (Test-Path $stagedModules)) { throw 'npm did not stage any runtime dependencies.' }
+$selfLink = Join-Path $stagedModules 'olitechs-pms-pos'
+if (Test-Path $selfLink) { Remove-Item -Path $selfLink -Recurse -Force }
+$agentModules = Join-Path $agentDest 'node_modules'
+if (Test-Path $agentModules) { Remove-Item -Path $agentModules -Recurse -Force }
+Copy-Item -Path $stagedModules -Destination $agentModules -Recurse -Force
+
 # Tests, docs and source patches have no place on a reception PC.
 Get-ChildItem -Path $agentDest -Filter '*.test.mjs' -File | Remove-Item -Force
 Get-ChildItem -Path $agentDest -Filter '*.patch' -File | Remove-Item -Force
@@ -152,21 +191,26 @@ if ($nodeSignature.Status -ne 'Valid') {
 }
 
 # 4. Public cloud configuration, so pairing works without a terminal.
-if (-not $SupabaseUrl -or -not $SupabaseAnonKey) {
-  $envFile = Join-Path $RepoRoot '.env'
-  if (Test-Path $envFile) {
-    foreach ($line in Get-Content $envFile) {
-      if ($line -match '^\s*VITE_SUPABASE_URL\s*=\s*(.+)\s*$' -and -not $SupabaseUrl) { $SupabaseUrl = $Matches[1].Trim().Trim('"') }
-      if ($line -match '^\s*VITE_SUPABASE_ANON_KEY\s*=\s*(.+)\s*$' -and -not $SupabaseAnonKey) { $SupabaseAnonKey = $Matches[1].Trim().Trim('"') }
-    }
+$envFile = Join-Path $RepoRoot '.env'
+if (Test-Path $envFile) {
+  foreach ($line in Get-Content $envFile) {
+    if ($line -match '^\s*VITE_SUPABASE_URL\s*=\s*(.+)\s*$' -and -not $SupabaseUrl) { $SupabaseUrl = $Matches[1].Trim().Trim('"') }
+    if ($line -match '^\s*VITE_SUPABASE_ANON_KEY\s*=\s*(.+)\s*$' -and -not $SupabaseAnonKey) { $SupabaseAnonKey = $Matches[1].Trim().Trim('"') }
+    if ($line -match '^\s*(?:VITE_APP_ORIGIN|APP_ORIGIN)\s*=\s*(.+)\s*$' -and -not $AppOrigin) { $AppOrigin = $Matches[1].Trim().Trim('"') }
   }
 }
+if (-not $AppOrigin) { $AppOrigin = 'https://olitechpmspos.vercel.app' }
+if (-not (Test-ExactHttpOrigin $AppOrigin)) {
+  throw "Invalid -AppOrigin '$AppOrigin'. Pass an exact http(s) origin such as https://hotel.example.com (no path, query or trailing slash)."
+}
+$publicConfig = @{ appOrigin = $AppOrigin }
 if ($SupabaseUrl -and $SupabaseAnonKey) {
-  @{ supabaseUrl = $SupabaseUrl; supabaseAnonKey = $SupabaseAnonKey } |
-    ConvertTo-Json | Set-Content -Path (Join-Path $PayloadRoot 'agent-config.json') -Encoding UTF8
+  $publicConfig.supabaseUrl = $SupabaseUrl
+  $publicConfig.supabaseAnonKey = $SupabaseAnonKey
 } else {
   Write-Host 'Warning: no Supabase URL/anon key found. The installer will still work, but pairing stays unavailable until the agent is configured.' -ForegroundColor Yellow
 }
+$publicConfig | ConvertTo-Json | Set-Content -Path (Join-Path $PayloadRoot 'agent-config.json') -Encoding UTF8
 # A service-role key must never be staged: assert that nothing secret is in the payload.
 $leaked = Get-ChildItem -Path $PayloadRoot -Recurse -File | Select-String -Pattern 'SERVICE_ROLE|service_role' -SimpleMatch -ErrorAction SilentlyContinue
 if ($leaked) { throw 'A service-role reference was found in the payload. Workstations get their own credential through pairing; nothing else may be bundled.' }

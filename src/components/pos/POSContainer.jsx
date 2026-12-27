@@ -66,7 +66,7 @@ function buildKitchenTicketText(center, lines, { orderNumber, table, propertyNam
 export default function POSContainer({ initialTab = 'floor' } = {}) {
 	const store = useStore();
 	const navigate = useNavigate();
-	const { user } = useAuth();
+	const { user, logout } = useAuth();
 	const propertyId = user?.property?.id;
 	const sessionStaff = (() => { try { return JSON.parse(sessionStorage.getItem('olitech_active_staff_v2') || 'null'); } catch { return null; } })();
 	const posRole = String(sessionStaff?.role || user?.staff?.role || user?.propertyRole || '').toLowerCase().replace(/\s+/g,'_');
@@ -153,17 +153,25 @@ export default function POSContainer({ initialTab = 'floor' } = {}) {
 			document.removeEventListener('visibilitychange', refresh);
 		};
 	}, [propertyId]);
-	const verifySwitch = async (pin) => { try { const result = await authService.verifyStaffPin({ propertyId, module: 'pos', pin }); if (!result?.ok) { setSwitchError('Wrong PIN'); return; } sessionStorage.setItem('olitech_active_staff_v2', JSON.stringify(result.staff)); setActiveStaffId(result.staff?.id ?? null); window.dispatchEvent(new CustomEvent('olitech:staff-changed', { detail: result.staff })); setSwitchStaff(null); setSwitchError(''); } catch (e) { setSwitchError(e.message); } };
+	const verifySwitch = async (pin) => { try { const result = await authService.verifyStaffPinForStaff({ propertyId, staffId: switchStaff?.id, module: 'pos', pin }); if (!result?.ok) { setSwitchError('Wrong PIN'); return; } sessionStorage.setItem('olitech_active_staff_v2', JSON.stringify(result.staff)); setActiveStaffId(result.staff?.id ?? null); window.dispatchEvent(new CustomEvent('olitech:staff-changed', { detail: result.staff })); setSwitchStaff(null); setSwitchError(''); } catch (e) { setSwitchError(e.message); } };
 	// Forced "Set a new POS PIN" flow (upgrade pack Task 3): owners/admins must
 	// replace the default (or missing) POS access PIN before entering POS.
 	// Staff entering with the default PIN still get in — the hard server block
 	// is a deliberate platform decision that has NOT been taken yet.
 	const [posPinSetup, setPosPinSetup] = useState(null);
 	const verifyPosAccess = async (pin) => {
+		if (posAccessBusy) return;
 		setPosAccessBusy(true);
 		setPosAccessError('');
+		let timeoutId;
 		try {
-			const result = await posAccessService.verifyPin({ propertyId, pin });
+			const timeout = new Promise((_, reject) => {
+				timeoutId = window.setTimeout(() => reject(new Error('POS PIN verification is taking too long. Check your connection and try again.')), 20000);
+			});
+			const result = await Promise.race([
+				posAccessService.verifyPin({ propertyId, pin }),
+				timeout,
+			]);
 			if (!result?.ok) {
 				setPosAccessError(result?.message || 'Incorrect POS PIN. Try again.');
 				return;
@@ -185,6 +193,7 @@ export default function POSContainer({ initialTab = 'floor' } = {}) {
 			}
 			setPosAccessError(message);
 		} finally {
+			window.clearTimeout(timeoutId);
 			setPosAccessBusy(false);
 		}
 	};
@@ -193,6 +202,24 @@ export default function POSContainer({ initialTab = 'floor' } = {}) {
 		setPosPinSetup(null);
 		setPosUnlocked(true);
 		toast.success('POS access PIN set. The default code is no longer active.');
+	};
+	const handlePosSignOut = async () => {
+		const confirmed = window.confirm('Sign out of OliTechs completely? You will be logged out of POS, Back Office, Front Office and Storekeeper. The current shift will remain open, and all orders and payment records will be preserved.');
+		if (!confirmed) return;
+		try {
+			sessionStorage.removeItem('olitech_active_staff_v2');
+			sessionStorage.removeItem(`${POS_ACCESS_KEY}:${propertyId}`);
+			setActiveStaffId(null);
+			setSwitchStaff(null);
+			setSwitchError('');
+			setActiveTable(null);
+			setPosAccessError('');
+			setPosUnlocked(false);
+			await logout();
+		} catch (error) {
+			console.error('[POS] full account sign-out failed', error);
+			toast.error('Could not sign out completely. Please try again.');
+		}
 	};
 	const [activeTab, setActiveTab] = useState('floor');
 	const [activeTable, setActiveTable] = useState(null);
@@ -482,7 +509,7 @@ export default function POSContainer({ initialTab = 'floor' } = {}) {
 	);
 	return (
 		<div className="flex flex-col h-full overflow-hidden">
-			<AppHeader activeTab={activeTab} onTabChange={setActiveTab} activeTable={activeTable} shift={currentShift} hasOpenShift={Boolean(currentShift)} onOpenShifts={() => setActiveTab('shifts')} propertyName={propertyName} onCloseShift={currentShift && canCloseShift ? ()=>setCloseShiftOpen(true) : null} onManageMenu={canCloseShift ? ()=>setMenuManagerOpen(true) : null} onOpenSettings={()=>setSettingsOpen(true)} />
+			<AppHeader activeTab={activeTab} onTabChange={setActiveTab} activeTable={activeTable} shift={currentShift} hasOpenShift={Boolean(currentShift)} onOpenShifts={() => setActiveTab('shifts')} propertyName={propertyName} onCloseShift={currentShift && canCloseShift ? ()=>setCloseShiftOpen(true) : null} onManageMenu={canCloseShift ? ()=>setMenuManagerOpen(true) : null} onOpenSettings={()=>setSettingsOpen(true)} onSignOut={handlePosSignOut} />
 
 			<div className="flex-1 min-h-0 overflow-y-auto">
 				{activeTab === 'shifts' && <ShiftManagementPage propertyId={propertyId} currentShift={currentShift} loadError={shiftLoadError} onOpened={(shift) => { setCurrentShift(shift); setActiveTab('floor'); }} onCloseShift={canCloseShift ? () => setCloseShiftOpen(true) : null} onGoToFloor={() => setActiveTab('floor')} />}

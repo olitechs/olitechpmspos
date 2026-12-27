@@ -12,6 +12,8 @@ const colorAuditExemptions = new Set([
   // HTML email shells need literal hex colors: email clients do not support
   // CSS custom properties. Keep the palette matching the brand tokens.
   'supabase/functions/employee-invite/index.ts',
+  'supabase/functions/subscription-renewal-request/index.ts',
+  'supabase/functions/public-demo-request/index.ts',
 ]);
 const roots = ['src', 'public', 'tools/brand-assets', 'tools/print-agent', 'supabase/functions'];
 const files = [];
@@ -38,7 +40,8 @@ const patterns = [
   ['hex color literal', /#[0-9a-fA-F]{3,8}\b/],
   ['rgb/hsl color literal', /\b(?:rgba?|hsla?)\(\s*[-\d.]+/i],
   ['Tailwind palette color utility', /(?<![\w-])(?:(?:[a-z-]+):)*(?:bg|text|border|ring|fill|stroke|divide|outline|from|via|to|accent)-(?:black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-[\w/.[\]%-]+)?(?![\w-])/],
-  ['literal black/white CSS color', /(?:^|[;{\s])(?:color|background(?:-color)?|border(?:-color)?|fill|stroke)\s*:\s*['"]?(?:black|white)\b/i],
+  ['literal black/white CSS color', /(?:^|[;{\s,])(?:color|background(?:-color)?|border(?:-color)?|fill|stroke)\s*:\s*['"]?(?:black|white)\b/i],
+  ['malformed token alpha interpolation', /(?:\$\{[A-Z][A-Z0-9_]*\}|var\(\s*--[\w-]+\))[0-9a-fA-F]{2}\b/],
 ];
 
 for (const { path, absolute } of files) {

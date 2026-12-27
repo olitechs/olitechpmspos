@@ -24,9 +24,12 @@ const printService = read('../../services/printService.js');
 const posService = read('../../services/posService.js');
 const backOffice = read('../../pages/ShiftReport.jsx');
 
-test('POS shows a live "no shift" banner that links to the Shifts page', () => {
+test('POS shows a live informational no-shift banner while the Shifts tab remains actionable', () => {
   assert.match(header, /No shift is open\. Sales are blocked until you open one\./);
-  assert.match(header, /onClick=\{\(\) => onOpenShifts\?\.\(\)\}/);
+  assert.match(header, /role="status"/);
+  assert.match(header, /aria-live="polite"/);
+  assert.doesNotMatch(header, /onClick=\{\(\) => onOpenShifts\?\.\(\)\}/);
+  assert.match(header, /if \(tab\.id === 'shifts'\) onOpenShifts\?\.\(\)/);
   // The banner state follows other terminals instead of freezing at mount.
   assert.match(container, /window\.setInterval\(refresh, 60000\)/);
   assert.match(container, /document\.addEventListener\('visibilitychange', refresh\)/);
@@ -73,13 +76,17 @@ test('past shifts can be reprinted from POS and from Back Office', () => {
 });
 
 test('the printed closing report shows sales before discount, discounts, VAT and total', () => {
+  const templates = read('../../services/printTemplates.js');
   assert.match(shiftCore, /salesBeforeDiscount \+= Number\(receipt\.subtotal \|\| 0\)/);
   assert.match(shiftCore, /discountsTotal \+= Number\(receipt\.discount_amount \|\| 0\)/);
   assert.match(shiftCore, /vatTotal \+= Number\(receipt\.vat \|\| 0\)/);
-  assert.match(printService, /Sales before discount: KES/);
-  assert.match(printService, /Discounts: - KES/);
-  assert.match(printService, /VAT: KES/);
-  assert.match(printService, /Total sales \(incl\. VAT\): KES/);
+  // The thermal report is built from those same figures, formatted as KSh.
+  assert.match(templates, /'KSh ' \+ roundReceiptMoney\(value\)/);
+  assert.match(templates, /shiftMoneyRows\('Gross Sales', grossSales/);
+  assert.match(templates, /shiftMoneyRows\('Discounts', discounts/);
+  assert.match(templates, /shiftMoneyRows\('VAT \/ tax', vatTotal/);
+  assert.match(templates, /shiftMoneyRows\('Net Sales', netSales/);
+  assert.match(printService, /buildShiftReportText\(report/);
   // 58mm paper is honoured by the shared printer pipeline.
   assert.match(printService, /paper === '58mm' \? 360 : 540/);
 });

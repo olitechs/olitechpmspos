@@ -37,6 +37,7 @@ const receipts = readFileSync(new URL('../../src/components/modules/Receipts.jsx
 const maintenance = readFileSync(new URL('../../src/components/modules/Maintenance.jsx', import.meta.url), 'utf8');
 const inventory = readFileSync(new URL('../../src/components/modules/Inventory.jsx', import.meta.url), 'utf8');
 const roomsPage = readFileSync(new URL('../../src/components/pms/Rooms.jsx', import.meta.url), 'utf8');
+const roomManagement = readFileSync(new URL('../../src/components/pms/RoomManagement.jsx', import.meta.url), 'utf8');
 const billPayment = readFileSync(new URL('../../src/components/pos/BillPayment.jsx', import.meta.url), 'utf8');
 const orderTaking = readFileSync(new URL('../../src/components/pos/OrderTaking.jsx', import.meta.url), 'utf8');
 const adminRoute = readFileSync(new URL('../../src/lib/AdminRoute.jsx', import.meta.url), 'utf8');
@@ -53,6 +54,9 @@ const storePage = readFileSync(new URL('../../src/pages/Store.jsx', import.meta.
 const inventoryOperations = readFileSync(new URL('../../src/components/modules/InventoryOperations.jsx', import.meta.url), 'utf8');
 const inventoryReports = readFileSync(new URL('../../src/components/modules/InventoryReports.jsx', import.meta.url), 'utf8');
 const purchasing = readFileSync(new URL('../../src/components/modules/Purchasing.jsx', import.meta.url), 'utf8');
+const staffAdmin = readFileSync(new URL('../../src/components/admin/StaffAdmin.jsx', import.meta.url), 'utf8');
+const guestList = readFileSync(new URL('../../src/components/modules/GuestList.jsx', import.meta.url), 'utf8');
+const settingsPanel = readFileSync(new URL('../../src/components/modules/SettingsPanel.jsx', import.meta.url), 'utf8');
 const reports = readFileSync(new URL('../../src/components/modules/Reports.jsx', import.meta.url), 'utf8');
 const channelManager = readFileSync(new URL('../../src/components/modules/ChannelManager.jsx', import.meta.url), 'utf8');
 const distributionOps = readFileSync(new URL('../../src/components/modules/DistributionOps.jsx', import.meta.url), 'utf8');
@@ -145,6 +149,17 @@ test('theme foundation defines exact light-only OliTechs navy/blue brand, paymen
   }
 });
 
+test('inline token styles avoid malformed alpha suffixes and literal white', () => {
+  for (const source of [staffAdmin, guestList, settingsPanel, purchasing]) {
+    assert.doesNotMatch(source, /\$\{[A-Z][A-Z0-9_]*\}[0-9a-fA-F]{2}\b/);
+    assert.doesNotMatch(source, /(?:color|background)\s*:\s*['"]?(?:black|white)\b/i);
+  }
+  assert.match(staffAdmin, /background:\s*['"]var\(--brand-blue-soft\)['"]/);
+  assert.match(guestList, /background:\s*['"]var\(--brand-blue-soft\)['"]/);
+  assert.match(settingsPanel, /background:\s*['"]var\(--primary-soft\)['"]/);
+  assert.match(purchasing, /color:\s*['"]var\(--on-primary\)['"]/);
+});
+
 test('light-only theme maps every major surface and foreground through semantic variables', () => {
   for (const declaration of [
     '--background: var(--canvas)',
@@ -213,7 +228,7 @@ test('operational screens use semantic theme tokens for text, surfaces, focus an
 });
 
 test('timecards, stock movements and store operations use semantic theme colours', () => {
-  for (const [name, source] of Object.entries({timecards, stockMovements, storesPage, shiftReport, storePage, inventoryOperations, inventoryReports, purchasing, reports, channelManager, distributionOps, bookingEngine, pinPad, routeGuard, errorBoundary, login, adminCreateProperty, adminRoles, unsettledReceiptSettings, adminProperties, kitchenDisplay, laundry, transfers, recipes, receipts, maintenance, inventory, roomsPage, billPayment, orderTaking})) {
+  for (const [name, source] of Object.entries({timecards, stockMovements, storesPage, shiftReport, storePage, inventoryOperations, inventoryReports, purchasing, reports, channelManager, distributionOps, bookingEngine, pinPad, routeGuard, errorBoundary, login, adminCreateProperty, adminRoles, unsettledReceiptSettings, adminProperties, kitchenDisplay, laundry, transfers, recipes, receipts, maintenance, inventory, roomsPage, roomManagement, billPayment, orderTaking})) {
     assert.doesNotMatch(source, /\b(?:text|bg|border)-(?:slate|gray|zinc|neutral|red|amber|emerald|teal|blue|rose|green|yellow|orange)-(?:50|100|200|300|400|500|600|700|800|900|950)\b/, name + ' should not use fixed palette utilities');
   }
   assert.match(timecards, /bg-canvas/);
@@ -248,15 +263,19 @@ test('timecards, stock movements and store operations use semantic theme colours
   assert.match(maintenance, /var\(--warning-text\)/);
   assert.match(maintenance, /var\(--primary-foreground\)/);
   assert.match(inventory, /var\(--primary-foreground\)/);
-  assert.match(roomsPage, /var\(--danger-soft\)/);
+  assert.match(roomManagement, /var\(--danger-soft\)/);
   assert.match(billPayment, /var\(--danger-soft\)/);
   assert.match(orderTaking, /var\(--danger-soft\)/);
 });
 
 test('Room Planner toolbar exposes the approved controls and responsive dimensions', () => {
-  for (const label of ['Add Closures', 'New reservation', 'Today', 'Start date', 'End date', 'Select month']) {
-    assert.ok(roomPlanner.includes(label), 'missing toolbar control: ' + label);
+  for (const label of ['Add closure', 'New reservation', 'Today', 'Start date', 'End date', 'Select month']) {
+    assert.ok(roomPlanner.includes(label), 'missing planner control: ' + label);
   }
+  // Closure creation is intentionally grouped in the compact More actions menu.
+  assert.match(roomPlanner, /aria-label="More actions"/);
+  assert.match(roomPlanner, /role="menu"/);
+  assert.match(roomPlanner, /role="menuitem"[^>]*>[\s\S]*?Add closure/);
   // Redesign: fluid toolbar (no hard-coded pixel widths), 38px desktop / 44px touch controls.
   assert.doesNotMatch(roomPlanner, /style=\{\{width:(141|131|267|130)\}\}/);
   assert.match(roomPlanner, /height:38px/);
@@ -267,6 +286,6 @@ test('Room Planner toolbar exposes the approved controls and responsive dimensio
   assert.match(roomPlanner, /applyViewLength\(days\)/);
   assert.match(plannerModel, /subDays\(today, 2\)/);
   assert.match(plannerModel, /addDays\(today, 12\)/);
-  assert.match(roomPlanner, /onClick=\{addClosure\}/);
+  assert.match(roomPlanner, /onClick=\{\(\)=>\{setMoreOpen\(false\);addClosure\(\);\}\}/);
   assert.match(roomPlanner, /onClick=\{\(\) => openCreate/);
 });

@@ -9,6 +9,7 @@ const floorPlan = await read('../../src/components/pos/FloorPlan.jsx');
 const shiftReport = await read('../../src/pages/ShiftReport.jsx');
 const pmsService = await read('../../src/services/pmsService.js');
 const inventory = await read('../../src/components/modules/Inventory.jsx');
+const inventoryService = await read('../../src/services/inventoryService.js');
 const ledger = await read('../../supabase/migrations/20261008120000_phase4_authoritative_inventory_ledger.sql');
 const posAuthority = await read('../../supabase/migrations/20261008160000_phase4_pos_inventory_authority.sql');
 const saleRpc = await read('../../supabase/migrations/20261008071500_phase3_split_payments_and_indexes.sql');
@@ -65,6 +66,19 @@ test('receipt line identity and stock mapping status are durable and unmapped it
   assert.match(billPayment, /line status is stored on the receipt/);
   assert.match(inventory, /Finalized POS sales deduct linked products and active recipe ingredients/);
   assert.doesNotMatch(inventory, /Automatic deduction on POS sale is planned/);
+});
+
+test('legacy stock screen uses authoritative product and adjustment service contracts', () => {
+  assert.match(inventoryService, /async listProducts\(propertyId/);
+  assert.match(inventoryService, /async createProduct\(product\)/);
+  assert.match(inventoryService, /async postAdjustment\(payload\)/);
+  assert.match(inventory, /inventoryService\s*\n\s*\.listProducts\(propertyId\)/);
+  assert.match(inventory, /createProduct\(\{\s*property_id: propertyId, name, unit, current_stock:/);
+  assert.match(inventory, /postAdjustment\(\{\s*propertyId, productId: item\.id, changeQty: delta, reason:/);
+  assert.match(inventory, /Number\(item\.current_stock\) <= Number\(item\.min_stock\)/);
+  assert.match(inventory, /\{item\.current_stock\} \{item\.unit\} · alert below \{item\.min_stock\}/);
+  assert.match(inventory, /same ledger and records manual adjustments there/);
+  assert.doesNotMatch(inventory, /listItems\(|createItem\(|adjustStock\(|item\.quantity|low_stock_threshold/);
 });
 
 test('POS product grid supports search and explicit catalog loading, empty, error and retry states', () => {

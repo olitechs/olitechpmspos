@@ -56,10 +56,16 @@ test('public legal footer destinations use registered legal pages', () => {
   assert.ok(app.includes('<Route path="/privacy" element={<PrivacyPage/>}/>'));
 });
 
-test('store keeper role aliases resolve through app navigation and staff authorization', () => {
-  assert.match(navArchitecture, /store_keeper:'store_manager'/);
-  assert.match(authService, /store_keeper:'store_manager'/);
-  assert.match(authService, /storekeeper:'store_manager'/);
+test('store keeper aliases resolve to a distinct canonical role', () => {
+  assert.match(navArchitecture, /store_keeper:'storekeeper'/);
+  assert.match(navArchitecture, /storekeeper:'storekeeper'/);
+  assert.match(authService, /storekeeper:'storekeeper'/);
+  assert.match(authService, /store_keeper:'storekeeper'/);
+  assert.doesNotMatch(authService, /storekeeper:'store_manager'/);
+});
+
+test('employee access rights route renders the unified employee console', () => {
+  assert.match(app, /path="employees\/access-rights" element={<EmployeeConsole tab="access"\/>}/);
 });
 
 test('navigation-related source files contain no unresolved merge separators', () => {
@@ -109,8 +115,8 @@ test('Storekeeper KPI/action routes target registered operational screens', () =
     'stock', 'stock-alerts', 'purchasing', 'transfers', 'inventory/counts',
     'inventory/history', 'inventory/valuation', 'reports/sales', 'reports/inventory', 'requisitions',
   ]) assert.ok(app.includes(`path="${route}"`), `missing Stores route: ${route}`);
-  assert.match(app, /path="transfers" element={<POSApp initialModule="transfers" embedded workspaceModule="stores"\/>}/);
-  assert.match(app, /path="purchasing" element={<Store initialTab="purchases"\/>}/);
+  assert.match(app, /path="transfers" element={<Transfers workspace="stores"\/>}/);
+  assert.match(app, /path="purchasing" element={<Purchasing\/>}/);
   assert.match(storekeeperDashboard, /to="\/stores\/purchasing"[^>]*>Raise PO/);
   assert.match(app, /path="stock" element={<Store initialTab="overview"\/>}/);
   assert.match(storePage, /const routeTab = TABS\.some\(\(\[id\]\) => id === searchParams\.get\('tab'\)\) \? searchParams\.get\('tab'\) : initialTab/);
@@ -129,7 +135,9 @@ test('Storekeeper dashboard exposes required filters, operational sections and h
   assert.match(alertDetails, /DialogTitle/);
   assert.match(alertDetails, /Saved stock location/);
   assert.match(alertDetails, /canSeeCosts/);
-  assert.match(storekeeperDashboard, /No requisition entity\/workflow/);
+  assert.match(storekeeperDashboard, /recentRequisitions/);
+  assert.match(storekeeperDashboard, /Pending requisitions/);
+  assert.match(storekeeperDashboard, /storesService\.dashboard/);
   assert.match(storekeeperDashboard, /to="\/stores\/stock\?tab=products/);
   assert.doesNotMatch(storekeeperDashboard, /\/stores\/manage\?tab=products/);
   assert.match(storekeeperService, /\.eq\('property_id', propertyId\)/);
@@ -155,9 +163,9 @@ test('workspace tab handoff preserves the current tab-scoped staff PIN identity'
 });
 
 test('workspace layouts own one shell and embedded module routes suppress legacy navigation', () => {
-  assert.match(app, /path="\/backoffice" element={<BackOfficeLayout\/>}/);
-  assert.match(app, /path="\/frontoffice" element={<FrontOfficeLayout\/>}/);
-  assert.match(app, /path="\/stores" element={<StoresLayout\/>}/);
+  assert.match(app, /path="\/backoffice" element={<WorkspaceRouteGuard module="backoffice"><BackOfficeLayout\/><\/WorkspaceRouteGuard>}/);
+  assert.match(app, /path="\/frontoffice" element={<WorkspaceRouteGuard module="frontoffice" pathModules={\[\["\/frontoffice\/channels","store"\]\]\}><FrontOfficeLayout\/><\/WorkspaceRouteGuard>}/);
+  assert.match(app, /path="\/stores" element={<WorkspaceRouteGuard module="store"><StoresLayout\/><\/WorkspaceRouteGuard>}/);
   assert.match(app, /path="\/pos" element={<POSLayout\/>}/);
   assert.match(posLayout, /<AppShell workspace="pos" \/>/);
   assert.match(shell, /workspace !== 'pos' && <aside/);
@@ -205,7 +213,9 @@ test('inventory destinations select their own operational section instead of def
     assert.match(app, new RegExp('path="' + path + '" element={<InventoryOperations initialTab="' + tab + '"\\/>}'));
   }
   assert.match(inventoryOperations, /function InventoryOperations\(\{initialTab='locations'\}\)/);
-  assert.match(inventoryOperations, /useEffect\(\(\)=>\{if\(tabs\.some\(\(\[id\]\)=>id===initialTab\)\)setTab\(initialTab\)\},\[initialTab\]\)/);
+  assert.match(inventoryOperations, /visibleTabs=tabs\.filter/);
+  assert.match(inventoryOperations, /visibleTabs\.map\(\(\[id,label,I\]\)=>/);
+  assert.match(inventoryOperations, /permissions\.codes\.has\('stores\.production\.post'\)/);
 });
 
 test('embedded operational content follows route changes including browser history changes', () => {

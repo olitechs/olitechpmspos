@@ -13,20 +13,21 @@
 
 import { supabase } from '@/lib/supabaseClient';
 import { canAccessApp, normalizeAppRole, getPackageModules } from '@/data/modules/navArchitecture';
+import { isSubscriptionBlockedForUser } from '@/lib/subscriptionAccess';
 
 export const STAFF_ROLES = [
   'super_admin','hotel_admin','front_office_manager','receptionist','front_desk',
-  'pos_staff','waiter','cashier','store_manager','fb_manager','housekeeping_supervisor',
+  'pos_staff','waiter','cashier','store_manager','storekeeper','fb_manager','housekeeping_supervisor',
 ];
 export const MODULE_NAMES = ['backoffice','frontoffice','pos','store'];
 export const ROLE_LABELS = {
   super_admin: 'Super Admin / Owner', hotel_admin: 'Hotel Admin', front_office_manager: 'Front Office Manager',
   receptionist: 'Receptionist', front_desk: 'Front Desk', pos_staff: 'POS Staff', waiter: 'Waiter', cashier: 'Cashier',
-  store_manager: 'Store Manager', fb_manager: 'F&B Manager', housekeeping_supervisor: 'Housekeeping Supervisor',
+  store_manager: 'Store Manager', storekeeper: 'Storekeeper', fb_manager: 'F&B Manager', housekeeping_supervisor: 'Housekeeping Supervisor',
 };
 export function normalizeStaffRole(role) {
   const value = String(role || '').toLowerCase().trim().replace(/\s+/g, '_');
-	const aliases = { owner:'hotel_admin', administrator:'hotel_admin', general_manager:'hotel_admin', manager:'front_office_manager', storekeeper:'store_manager', store_keeper:'store_manager', housekeeping:'housekeeping_supervisor' };
+	const aliases = { owner:'hotel_admin', administrator:'hotel_admin', general_manager:'hotel_admin', manager:'front_office_manager', storekeeper:'storekeeper', store_keeper:'storekeeper', housekeeping:'housekeeping_supervisor' };
   return aliases[value] || value;
 }
 export function getDefaultModulesForRole(role) {
@@ -35,7 +36,7 @@ export function getDefaultModulesForRole(role) {
     case 'front_office_manager': return ['frontoffice'];
     case 'receptionist': case 'front_desk': return ['frontoffice','pos'];
     case 'pos_staff': case 'waiter': case 'cashier': return ['pos'];
-    case 'store_manager': return ['store'];
+    case 'store_manager': case 'storekeeper': return ['store'];
     case 'fb_manager': return ['pos','store'];
     case 'housekeeping_supervisor': return ['frontoffice'];
     default: return [];
@@ -78,13 +79,13 @@ const APP_WORKSPACE = { pos: 'pos', frontoffice: 'frontoffice', stores: 'store',
 
 // Phase 4: a blocked entitlement (expired, suspended, cancelled, pending…)
 // removes every operational workspace. Platform owners always keep full
-// access. A missing entitlement (older deployment before the engine
-// migration) defers to the database instead of locking sessions out locally.
+// access. Once a property is resolved, entitlement lookup failures are
+// represented as an explicit unavailable state; the shared resolver only
+// treats that state as blocking when explicit billing dates have elapsed, so a
+// schema-cache blip cannot lock every legacy property out at once.
 export function isSubscriptionBlocked(user) {
   if (!user || user.isPlatformOwner) return false;
-  const ent = user.entitlement;
-  if (!ent || typeof ent !== 'object') return false;
-  return ent.allowed !== true;
+  return isSubscriptionBlockedForUser(user);
 }
 
 // The only paths an owner of a blocked property may still reach: renewal,
@@ -95,6 +96,24 @@ export function isRenewalPath(pathname) {
     || /^\/backoffice\/help(?:\/|$)/.test(path);
 }
 
+function assignedWorkspaceModules(user) {
+  const staff = user?.staff;
+  if (!staff || staff.is_active === false) return [];
+  const assigned = Array.isArray(staff.assigned_modules)
+    ? staff.assigned_modules.map((module) => module === 'stores' ? 'store' : module)
+    : [];
+  // An explicit assignment takes precedence. For legacy staff records without
+  // assigned_modules, retain the role-to-workspace mapping.
+  return assigned.length ? assigned : getDefaultModulesForRole(staff.role || user?.propertyRole);
+}
+
+const WORKSPACE_ACCESS_CODES = {
+  pos: 'pos.access',
+  frontoffice: 'front_office.access',
+  stores: 'stores.access',
+  backoffice: 'back_office.access',
+};
+
 export function canUseApp(user, app) {
   if (!user || !app) return false;
   if (user.isPlatformOwner) return true;
@@ -102,13 +121,17 @@ export function canUseApp(user, app) {
   const pkg = String(user?.property?.package || 'none').toLowerCase();
   if (pkg === 'none' || !getPackageModules(pkg).includes(app)) return false;
   if (['owner', 'admin'].includes(String(user?.propertyRole || '').toLowerCase())) return true;
-  if (!user.staff || user.staff.is_active === false || !user.permissions) return false;
+  if (!user.staff || user.staff.is_active === false) return false;
   const workspace = APP_WORKSPACE[app];
-  const codes = Array.isArray(user.permissions.codes) ? user.permissions.codes : [];
-  const workspaces = Array.isArray(user.permissions.workspaces) ? user.permissions.workspaces : [];
-  const accessCode = ({ pos: 'pos.access', frontoffice: 'front_office.access', stores: 'stores.access', backoffice: 'back_office.access' })[app];
-  if (!workspace || !codes.includes(accessCode) || !workspaces.includes(workspace)) return false;
-  return true;
+  const accessCode = WORKSPACE_ACCESS_CODES[app];
+  if (!workspace || !accessCode) return false;
+  const codes = Array.isArray(user.permissions?.codes) ? user.permissions.codes : [];
+  const workspaces = Array.isArray(user.permissions?.workspaces) ? user.permissions.workspaces : [];
+  // The staff record's explicit workspace assignment is the minimum grant
+  // needed to enter that workspace. Granular page/action permissions remain
+  // governed by the server permission summary and are not inferred here.
+  if (assignedWorkspaceModules(user).includes(workspace)) return true;
+  return codes.includes(accessCode) && workspaces.includes(workspace);
 }
 
 // Individual page access is separate from workspace access. Unknown routes
@@ -119,6 +142,7 @@ const PATH_PERMISSION_RULES = [
   [/^\/backoffice\/customers(?:\/|$)/, 'back_office.access'],
   [/^\/backoffice\/integrations(?:\/|$)/, 'back_office.settings.manage'],
   [/^\/frontoffice\/?$/, 'front_office.access'],
+  [/^\/frontoffice\/dashboard(?:\/|$)/, 'front_office.access'],
   [/^\/frontoffice\/(?:room-planner|rooms|housekeeping|channels|manuals|assistance)(?:\/|$)/, 'front_office.access'],
   [/^\/frontoffice\/(?:structure|configuration|tags)(?:\/|$)/, 'back_office.settings.manage'],
   [/^\/frontoffice\/statistics(?:\/|$)/, 'back_office.reports.view'],
@@ -126,12 +150,19 @@ const PATH_PERMISSION_RULES = [
   [/^\/frontoffice\/services(?:\/|$)/, 'front_office.access'],
   [/^\/stores\/?$/, 'stores.access'],
   [/^\/stores\/(?:kds|stock-alerts)(?:\/|$)/, 'stores.inventory.view'],
+  [/^\/stores\/reports\/transfers(?:\/|$)/, 'stores.stock.transfer'],
+  [/^\/stores\/reports\/requisitions(?:\/|$)/, 'stores.requisition.view'],
+  [/^\/stores\/requisitions(?:\/|$)/, 'stores.requisition.view'],
+  [/^\/stores\/request-stock(?:\/|$)/, 'stores.requisition.create'],
+  [/^\/stores\/issue-notes(?:\/|$)/, 'stores.requisition.receive'],
   [/^\/stores\/reports(?:\/|$)/, 'stores.inventory.view'],
   [/^\/stores\/manage(?:\/|$)/, 'back_office.settings.manage'],
   [/^\/backoffice\/reports(?:\/|$)/, 'back_office.reports.view'],
   [/^\/backoffice\/employees(?:\/|$)/, 'back_office.employees.manage'],
   [/^\/backoffice\/settings(?:\/|$)/, 'back_office.settings.manage'],
   [/^\/backoffice\/items(?:\/|$)/, 'back_office.items.manage'],
+  [/^\/backoffice\/inventory\/transfer-orders(?:\/|$)/, 'stores.stock.transfer'],
+  [/^\/backoffice\/inventory\/cost-centres(?:\/|$)/, 'stores.costcentre.manage'],
   [/^\/backoffice\/inventory(?:\/|$)/, 'back_office.items.manage'],
   [/^\/backoffice\/stores(?:\/|$)/, 'back_office.items.manage'],
   [/^\/backoffice\/pos-devices(?:\/|$)/, 'back_office.settings.manage'],
@@ -140,8 +171,9 @@ const PATH_PERMISSION_RULES = [
   [/^\/stores\/purchasing(?:\/|$)/, 'stores.suppliers.manage'],
   [/^\/stores\/transfers(?:\/|$)/, 'stores.stock.transfer'],
   [/^\/stores\/inventory\/(?:counts|stock-adjustments)(?:\/|$)/, 'stores.stock.adjust'],
+  [/^\/stores\/inventory\/productions(?:\/|$)/, 'stores.production.post'],
   [/^\/stores\/inventory(?:\/|$)/, 'stores.inventory.view'],
-  [/^\/stores\/requisitions(?:\/|$)/, 'stores.suppliers.manage'],
+  [/^\/stores\/labels(?:\/|$)/, 'stores.inventory.view'],
   [/^\/pos(?:\/|$)/, 'pos.access'],
   [/^\/backoffice\/billing(?:\/|$)/, 'back_office.billing.manage'],
   [/^\/frontoffice\/reservations(?:\/|$)/, 'front_office.reservations.view'],
@@ -162,9 +194,15 @@ export function canAccessPath(user, pathname) {
 export function hasPermissionCode(user, code) {
   if (!user) return false;
   if (user.isPlatformOwner || ['owner', 'admin'].includes(String(user?.propertyRole || '').toLowerCase())) return true;
-  if (!user.staff || !user.permissions) return false;
-  const codes = Array.isArray(user.permissions.codes) ? user.permissions.codes : [];
-  return codes.includes(code);
+  if (!user.staff || user.staff.is_active === false) return false;
+  const codes = Array.isArray(user.permissions?.codes) ? user.permissions.codes : [];
+  if (codes.includes(code)) return true;
+  const assigned = assignedWorkspaceModules(user);
+  const baseWorkspace = Object.entries(WORKSPACE_ACCESS_CODES).find(([, accessCode]) => accessCode === code)?.[0];
+  const normalizedWorkspace = baseWorkspace === 'stores' ? 'store' : baseWorkspace;
+  // Workspace assignment grants only the workspace landing page. It does not
+  // grant inventory, reports, settings, or other granular capabilities.
+  return !!normalizedWorkspace && assigned.includes(normalizedWorkspace);
 }
 
 export function generatePin(length = 4) {
@@ -248,7 +286,7 @@ async function loadCurrentUserDetails() {
 	// needs "their" property today.
 	const { data: memberships, error: membershipError } = await supabase
 		.from('property_users')
-		.select('role, property:properties(*)')
+		.select('role, property_id, property:properties(*)')
 		.eq('user_id', authUser.id)
 		.limit(10);
 
@@ -265,35 +303,61 @@ async function loadCurrentUserDetails() {
 	// to a second property: do not accidentally keep loading the unrelated
 	// property membership as the employee's active workspace.
 	const { data: staffAssignments } = await supabase
-		.from('staff')
+		.from('staff_directory')
 		.select('property_id')
 		.eq('user_id', authUser.id)
 		.eq('is_active', true);
 	const staffPropertyIds = new Set((staffAssignments || []).map((row) => row.property_id));
-	const membership = membershipRows.find((row) => row?.property?.id && staffPropertyIds.has(row.property.id))
-		|| membershipRows.find((row) => row?.property?.id)
+	const membershipPropertyId = (row) => row?.property?.id || row?.property_id || null;
+	const membership = membershipRows.find((row) => membershipPropertyId(row) && staffPropertyIds.has(membershipPropertyId(row)))
+		|| membershipRows.find((row) => membershipPropertyId(row))
 		|| null;
-	const propertyId = membership?.property?.id;
+	const propertyId = membershipPropertyId(membership);
+	// PostgREST can return the membership row while its embedded relationship
+	// is unavailable (for example during schema-cache/RLS transitions). Keep
+	// the membership's foreign key and resolve the property directly as a safe
+	// fallback instead of incorrectly treating an existing account as a new
+	// property application.
+	let property = Array.isArray(membership?.property) ? (membership.property[0] || null) : (membership?.property || null);
+	if (propertyId && !property) {
+		const { data: propertyById, error: propertyLookupError } = await supabase
+			.from('properties')
+			.select('*')
+			.eq('id', propertyId)
+			.maybeSingle();
+		if (propertyLookupError) {
+			console.error('[authService] direct property lookup failed:', propertyLookupError.message);
+		} else {
+			property = propertyById || null;
+		}
+	}
 	let staff = null;
 	let subscription = null;
 	let permissions = null;
 	let entitlement = null;
 	if (propertyId) {
-		const { data: staffByUserId } = await supabase.from('staff').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,role_id,department_id').eq('property_id', propertyId).eq('user_id', authUser.id).maybeSingle();
-		const { data: staffByEmail } = staffByUserId ? { data: null } : await supabase.from('staff').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,role_id,department_id').eq('property_id', propertyId).ilike('email', authUser.email || '').maybeSingle();
+		const { data: staffByUserId } = await supabase.from('staff_directory').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,role_id,department_id').eq('property_id', propertyId).eq('user_id', authUser.id).maybeSingle();
+		const { data: staffByEmail } = staffByUserId ? { data: null } : await supabase.from('staff_directory').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,role_id,department_id').eq('property_id', propertyId).ilike('email', authUser.email || '').maybeSingle();
 		staff = staffByUserId || staffByEmail || null;
 		const { data: subscriptionRow, error: subscriptionError } = await supabase.rpc('fn_get_subscription', { p_property_id: propertyId });
 		if (subscriptionError) console.error('[authService] subscription lookup failed:', subscriptionError.message);
 		subscription = subscriptionRow || null;
-		// Server-computed entitlement. Older deployments without the engine
-		// simply leave `entitlement` null; every consumer treats a missing
-		// value as "defer to the database" instead of blocking locally.
+		// Server-computed entitlement. A lookup failure is caught below and
+		// becomes an explicit unavailable state; the shared resolver narrows
+		// that outage to explicit elapsed billing dates.
 		try {
 			const { data: entitlementRow, error: entitlementError } = await supabase.rpc('fn_get_my_subscription_entitlement');
 			if (entitlementError) throw entitlementError;
 			entitlement = entitlementRow || null;
 		} catch (entitlementError) {
 			console.error('[authService] entitlement lookup failed:', entitlementError?.message);
+			// Fail closed: an unavailable entitlement service must never grant
+			// an operational session by silently treating the subscription as active.
+			entitlement = {
+				state: 'unavailable',
+				allowed: false,
+				reason: 'entitlement_unavailable',
+			};
 		}
 		// Employee permission resolution is server-side (fn_employee_permission_
 		// summary). Older deployments without the employee-management migration
@@ -310,7 +374,7 @@ async function loadCurrentUserDetails() {
 
 	return toAppUser({
 		profile,
-		property: membership?.property || null,
+		property,
 		propertyRole: membership?.role || null,
 		staff,
 		subscription,
@@ -407,7 +471,7 @@ export const authService = {
 		await supabase.auth.signOut();
 	},
 	async listStaff(propertyId, module) {
-		let query = supabase.from('staff').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id').eq('property_id', propertyId).eq('is_active', true).order('full_name');
+		let query = supabase.from('staff_directory').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id').eq('property_id', propertyId).eq('is_active', true).order('full_name');
 		const { data, error } = await query;
 		if (error) throw new Error(error.message);
 		const rows = data || [];
@@ -415,7 +479,7 @@ export const authService = {
 	},
 
 	async listAllStaff(propertyId) {
-		const { data, error } = await supabase.from('staff').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,role_id,department_id,created_at').eq('property_id', propertyId).order('full_name');
+		const { data, error } = await supabase.from('staff_directory').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,role_id,department_id,created_at').eq('property_id', propertyId).order('full_name');
 		if (error) throw new Error(error.message); return data || [];
 	},
 
@@ -427,7 +491,9 @@ export const authService = {
 
 	async updateStaff(id, patch) {
 		const safe = { ...patch }; delete safe.pin; delete safe.pin_hash;
-		const { data, error } = await supabase.from('staff').update(safe).eq('id', id).select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,created_at').single();
+		const { error: updateError } = await supabase.from('staff').update(safe).eq('id', id);
+		if (updateError) throw new Error(updateError.message);
+		const { data, error } = await supabase.from('staff_directory').select('id,full_name,email,phone,role,assigned_modules,is_active,property_id,avatar,last_login,user_id,created_at').eq('id', id).single();
 		if (error) throw new Error(error.message); return data;
 	},
 
@@ -461,6 +527,18 @@ export const authService = {
 		const pinHash = await hashPin(pin);
 		const { data, error } = await supabase.rpc('verify_staff_pin', { p_property_id: propertyId, p_module: module, p_pin_hash: pinHash });
 		if (error) throw new Error(error.message); return data || { ok: false };
+	},
+
+	// A selected staff profile must be verified against that exact record.
+	// This prevents duplicate PINs from authenticating a different employee.
+	async verifyStaffPinForStaff({ propertyId, staffId, module, pin }) {
+		if (!staffId) throw new Error('Select a staff profile before entering the PIN.');
+		const pinHash = await hashPin(pin);
+		const { data, error } = await supabase.rpc('verify_staff_pin_for_staff', {
+			p_property_id: propertyId, p_module: module, p_pin_hash: pinHash, p_staff_id: staffId,
+		});
+		if (error) throw new Error(error.message);
+		return data || { ok: false };
 	},
 
 

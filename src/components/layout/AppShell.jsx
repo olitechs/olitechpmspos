@@ -1,23 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  BedDouble, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
+  Barcode, BedDouble, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
   ClipboardCheck, ClipboardList, Grid3X3, HelpCircle, LayoutDashboard, LogOut,
   Menu, Package, Printer, Receipt, Search, Settings, ShoppingBag, ShoppingCart,
   Sparkles, Store, Users, X, BarChart3, PlugZap, Boxes,
-  ChefHat, ArrowRightLeft, Banknote, Percent, ShieldCheck, MonitorCog, LayoutGrid,
+  ChefHat, ArrowRightLeft, Banknote, Percent, ShieldCheck, MonitorCog, LayoutGrid, PackagePlus,
 } from 'lucide-react';
 import { BACK_OFFICE_NAV, FRONT_OFFICE_NAV, STORES_NAV, normalizeAppPath, normalizeAppRole } from '@/data/modules/navArchitecture';
 import { useAuth } from '@/lib/AuthContext';
 import { getSessionStaff, normalizeStaffRole, hasPermissionCode } from '@/services/authService';
 import TopAppNav from './TopAppNav';
 import BrandLogo from '@/components/ui/BrandLogo';
+import TrialBanner from '@/components/subscription/TrialBanner';
 
 const FRONT_ICONS = {
   dashboard: LayoutDashboard, 'room-planner': BedDouble, rooms: BedDouble,
   reservations: CalendarDays, folio: Receipt, housekeeping: Sparkles, 'night-audit': ClipboardList,
 };
-const STORE_ICONS = { store: Store, dashboard: LayoutDashboard, inventory: Boxes, purchasing: ShoppingCart, transfers: ArrowRightLeft, counts: ClipboardCheck, reports: BarChart3, settings: Settings, devices: MonitorCog, printers: Printer, kds: LayoutGrid };
+const STORE_ICONS = { store: Store, dashboard: LayoutDashboard, requisitions: ClipboardList, 'issue-notes': Receipt, 'request-stock': PackagePlus, 'requisition-reports': BarChart3, 'transfer-reports': BarChart3, inventory: Boxes, purchasing: ShoppingCart, transfers: ArrowRightLeft, adjustments: ClipboardCheck, counts: ClipboardCheck, production: ChefHat, history: Receipt, valuation: Banknote, labels: Barcode, reports: BarChart3, settings: Settings, devices: MonitorCog, printers: Printer, kds: LayoutGrid };
 const BACK_ICONS = {
   reports: BarChart3, items: ShoppingBag, inventory: ShoppingCart, employees: Users,
   'store-admin': Store,
@@ -33,6 +34,10 @@ const ROLE_ICON = { items: Package, inventory: Boxes, purchasing: ShoppingCart, 
 function currentRole(user) {
   const staff = getSessionStaff();
   return normalizeAppRole(normalizeStaffRole(staff?.role || user?.staff?.role || user?.propertyRole || user?.role));
+}
+
+function isWorkspaceRootNav(workspace, path) {
+  return (workspace === 'frontoffice' || workspace === 'stores') && path === `/${workspace}`;
 }
 
 const BACK_OFFICE_PERMISSION = {
@@ -88,7 +93,7 @@ export default function AppShell({ workspace = 'backoffice' }) {
             housekeeping: 'front_office.access', 'night-audit': 'back_office.reports.view',
           })[item[2]] || 'front_office.access')
         : item[3].includes(role)).map(([label, path, id]) => ({
-        id, label, path, icon: FRONT_ICONS[id], active: pathname === path || pathname.startsWith(path + '/'),
+        id, label, path, icon: FRONT_ICONS[id], active: pathname === path || (!isWorkspaceRootNav(workspace, path) && pathname.startsWith(path + '/')),
       }));
     }
     if (workspace === 'pos') return [];
@@ -96,11 +101,17 @@ export default function AppShell({ workspace = 'backoffice' }) {
       return STORES_NAV.filter(([, , id, roles]) => user?.staff
         ? hasPermissionCode(user, ({
             dashboard: 'stores.access', inventory: 'stores.inventory.view',
+            requisitions: 'stores.requisition.view', 'issue-notes': 'stores.requisition.receive',
+            'request-stock': 'stores.requisition.create', 'requisition-reports': 'stores.requisition.view',
+            'transfer-reports': 'stores.stock.transfer',
             purchasing: 'stores.suppliers.manage', transfers: 'stores.stock.transfer',
-            counts: 'stores.stock.adjust', reports: 'stores.inventory.view', kds: 'stores.access',
+            adjustments: 'stores.stock.adjust', counts: 'stores.stock.adjust',
+            production: 'stores.production.post', history: 'stores.inventory.view',
+            valuation: 'stores.inventory.valuation.view', labels: 'stores.inventory.view',
+            reports: 'stores.inventory.view', kds: 'stores.inventory.view',
           })[id] || 'stores.access')
         : (!roles || roles.includes(role))).map(([label, path, id]) => ({
-        id, label, path, icon: STORE_ICONS[id], active: pathname === path || pathname.startsWith(path + '/'),
+        id, label, path, icon: STORE_ICONS[id], active: pathname === path || (!isWorkspaceRootNav(workspace, path) && pathname.startsWith(path + '/')),
       }));
     }
     return BACK_OFFICE_NAV.filter(item => backOfficeAllowed(item, role, user)).map(item => ({
@@ -116,18 +127,19 @@ export default function AppShell({ workspace = 'backoffice' }) {
   const email = user?.email || getSessionStaff()?.email || '';
 
   return (
-    <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+    <div className="app-frame flex min-h-0 flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <TopAppNav workspace={workspace} />
+      <TrialBanner />
       <div className="flex min-h-0 flex-1">
-        {workspace !== 'pos' && mobileOpen && <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-40 bg-[var(--overlay-scrim)] md:hidden" />}
+        {workspace !== 'pos' && mobileOpen && <button type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-[var(--z-dropdown)] bg-[var(--overlay-scrim)] md:hidden" />}
         {workspace !== 'pos' && <aside className={[
-          'fixed inset-y-0 left-0 z-50 flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] transition-[width,transform] duration-150 md:static md:z-auto md:translate-x-0',
+          'fixed inset-y-0 left-0 z-[var(--z-sticky)] flex min-h-0 flex-col border-r border-[var(--border)] bg-[var(--surface)] transition-[width,transform] duration-150 md:static md:z-auto md:translate-x-0',
           collapsed ? 'w-16' : 'w-60',
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
         ].join(' ')}>
           <div className="flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border)] px-3">
             <BrandLogo compact={collapsed} className={collapsed ? "h-9 w-9 shrink-0 object-contain" : "h-9 w-auto max-w-[142px] shrink-0 object-contain object-left"} />
-            <button type="button" onClick={() => setCollapsed(value => !value)} className="hidden rounded-md p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface-2)] md:inline-flex" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>{collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}</button>
+            <button type="button" onClick={() => setCollapsed(value => !value)} className="hidden min-h-10 min-w-10 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] md:inline-flex" title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} aria-controls="app-shell-sidebar-navigation">{collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button>
             <button type="button" onClick={() => setMobileOpen(false)} className="ml-auto rounded-md p-1.5 text-[var(--text-muted)] md:hidden" aria-label="Close sidebar"><X size={17} /></button>
           </div>
           <div className="border-b border-[var(--border)] px-3 py-3">
@@ -138,14 +150,14 @@ export default function AppShell({ workspace = 'backoffice' }) {
             </div>
           </div>
           {workspace === 'backoffice' && !collapsed && <div className="px-3 pt-3"><label className="relative block"><Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Filter navigation" aria-label="Filter navigation" className="h-11 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] pl-8 pr-2 text-xs text-[var(--text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]" /></label></div>}
-          <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-3" aria-label={`${workspace} navigation`}>
+          <nav id="app-shell-sidebar-navigation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3" aria-label={`${workspace} navigation`}>
             {nav.map(item => {
               const Icon = item.icon || ROLE_ICON[item.id] || LayoutDashboard;
               const children = item.children || [];
               const active = item.active;
               return <div key={item.id} className="mb-1">
                 {item.path || item.id === 'customers' || item.id === 'integrations' || item.id === 'help'
-                  ? <NavLink to={item.path || children[0]?.[1] || '#'} end={workspace === 'frontoffice' && item.path === '/frontoffice'} onClick={() => setMobileOpen(false)} title={collapsed ? item.label : undefined} className={({ isActive }) => [
+                  ? <NavLink to={item.path || children[0]?.[1] || '#'} end={isWorkspaceRootNav(workspace, item.path)} onClick={() => setMobileOpen(false)} title={collapsed ? item.label : undefined} className={({ isActive }) => [
                     'flex min-h-11 items-center gap-2 rounded-md px-2 text-[13px] transition-colors',
                     (isActive || active) ? 'bg-[var(--brand-soft)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]',
                     collapsed ? 'justify-center' : '',
@@ -169,7 +181,7 @@ export default function AppShell({ workspace = 'backoffice' }) {
             <button type="button" onClick={() => setMobileOpen(true)} className="rounded-md p-2 text-[var(--text)]" aria-label="Open navigation"><Menu size={18} /></button>
             <span className="ml-2 text-sm font-semibold">{hotelName}</span>
           </div>}
-          <main className="min-h-0 min-w-0 flex-1 overflow-auto"><div className={workspace === 'pos' ? 'w-full min-h-full' : 'mx-auto w-full max-w-[1600px]'}><Outlet /></div></main>
+          <main className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain"><div className={workspace === 'pos' ? 'w-full min-h-full' : 'mx-auto w-full max-w-[1600px]'}><Outlet /></div></main>
         </div>
       </div>
     </div>

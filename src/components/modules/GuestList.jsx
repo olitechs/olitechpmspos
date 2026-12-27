@@ -40,7 +40,7 @@ export default function GuestList() {
 				<input
 					type="text" placeholder="Search guests by name or email…" value={query}
 					onChange={(e) => setQuery(e.target.value)}
-					className="flex-1 bg-transparent outline-none text-sm" style={{ color: NAVY }}
+					className="flex-1 bg-transparent outline-none text-sm focus-visible:ring-2 focus-visible:ring-[var(--focus)]" style={{ color: NAVY }}
 				/>
 			</div>
 
@@ -66,7 +66,7 @@ export default function GuestList() {
 							<tr key={g.id} style={{ borderBottom: `1px solid ${BORDER}`, background: i % 2 === 0 ? SURFACE : SURFACE2 }}>
 								<td className="px-4 py-3">
 									<div className="flex items-center gap-2">
-										<div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: `${NAVY}14`, color: NAVY }}>
+										<div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: 'var(--brand-blue-soft)', color: NAVY }}>
 											{String(g?.name || 'Guest').split(' ').filter(Boolean).map((n) => n[0]).join('').slice(0, 2) || 'G'}
 										</div>
 										<div>

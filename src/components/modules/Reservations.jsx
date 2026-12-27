@@ -144,17 +144,14 @@ export default function Reservations() {
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {[
-            ['Arrivals', arrivals.length, 'booked'],
-            ['Departures', departures.length, 'checked-in'],
-            ['In house', inHouse.length, 'checked-in'],
-            ['Available today', availableRooms.length, 'available'],
-          ].map(([label, value, tone]) => (
+            ['Arrivals', arrivals.length],
+            ['Departures', departures.length],
+            ['In house', inHouse.length],
+            ['Available today', availableRooms.length],
+          ].map(([label, value]) => (
             <div key={label} className="rounded-xl border border-border bg-surface p-4">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
               <div className="mt-1 text-2xl font-bold text-foreground">{value}</div>
-              <div className="mt-2 h-1 rounded-full bg-secondary">
-                <div className="h-1 rounded-full bg-primary" style={{ width: `${Math.min(100, value * 12 + 8)}%` }} />
-              </div>
             </div>
           ))}
         </div>

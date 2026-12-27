@@ -1,3 +1,4 @@
+import { buildReceiptDocument } from './receiptDocumentCore.js';
 const toNumber = (value) => {
   const number = Number(value ?? 0);
   return Number.isFinite(number) ? number : 0;
@@ -397,8 +398,25 @@ export function buildStockControlDefinition({ products = [], movements = [], fro
   });
 }
 
-export function buildFolioStatementDefinition({ selected = {}, charges = [], payments = [], employees = [], from, to, propertyName, generatedBy, totals = {} }) {
+export function buildFolioStatementDefinition({ selected = {}, charges = [], payments = [], receipts = [], employees = [], from, to, propertyName, generatedBy, totals = {} }) {
   const employeeName = (id) => employees.find((employee) => employee.user_id === id || employee.id === id)?.full_name || (id ? String(id).slice(0, 8) : 'System');
+  const receiptRows = (receipts || []).map((receipt) => {
+    const document = buildReceiptDocument(receipt);
+    const tenders = document.paymentAllocations.map((allocation) => `${allocation.method}: KES ${toNumber(allocation.amount).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${allocation.reservationId ? ` · reservation ${allocation.reservationId.slice(0, 8)}` : ''}${allocation.folioChargeId ? ` · folio ${allocation.folioChargeId.slice(0, 8)}` : ''}`).join(' · ');
+    return {
+      date: dateLabel(document.createdAt),
+      receipt_number: document.receiptNumber || 'Legacy / unnumbered',
+      order_number: cleanText(document.orderNumber, '—'),
+      items: document.items.map((item) => `${item.name} × ${item.quantity}`).join(', ') || 'No item lines',
+      tender: tenders || document.paymentMethod,
+      subtotal: `KES ${document.totals.subtotal.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      discount: `KES ${document.totals.discountAmount.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      vat: `KES ${document.totals.vat.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      total: `KES ${document.totals.total.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      status: document.status,
+      snapshot: document.snapshotStatus === 'captured' ? 'Captured at issue' : 'Legacy / not captured',
+    };
+  });
   const rows = [
     ...(charges || []).map((charge) => ({
       date: dateLabel(charge.created_at), type: charge.reversal_of_id ? 'Reversal' : 'Charge',
@@ -418,8 +436,11 @@ export function buildFolioStatementDefinition({ selected = {}, charges = [], pay
     subtitle: `Reservation ${String(selected.id || '').slice(0, 8)} · Room ${cleanText(selected.room_id, '—')}`,
     propertyName, period: { from: from || '', to: to || '' }, filters: { reservation: String(selected.id || '').slice(0, 8) }, generatedBy,
     summary: [metric('Total charges', totals.chargeTotal, 'currency'), metric('Net payments', totals.netPayments, 'currency'), metric('Outstanding balance', totals.balance, 'currency')],
-    sections: [{ name: 'folio-ledger', title: 'Ledger Activity', columns: [dateTimeColumn('date', 'Date / time', 22), textColumn('type', 'Type', 14), textColumn('description', 'Description', 30), textColumn('reference', 'Reference', 18), textColumn('source', 'Source', 16), sumColumn('quantity', 'Qty', 'quantity'), sumColumn('amount', 'Amount', 'currency', 18), textColumn('recorded_by', 'Recorded by', 22), textColumn('status', 'Status', 14)], rows }],
-    notes: ['This statement contains only the selected reservation’s charges, payments and refunds. Do not distribute outside the authorized guest-account workflow.'],
+    sections: [
+      { name: 'folio-ledger', title: 'Ledger Activity', columns: [dateTimeColumn('date', 'Date / time', 22), textColumn('type', 'Type', 14), textColumn('description', 'Description', 30), textColumn('reference', 'Reference', 18), textColumn('source', 'Source', 16), sumColumn('quantity', 'Qty', 'quantity'), sumColumn('amount', 'Amount', 'currency', 18), textColumn('recorded_by', 'Recorded by', 22), textColumn('status', 'Status', 14)], rows },
+      { name: 'pos-receipt-details', title: 'POS Receipt Details (reference only)', columns: [dateTimeColumn('date', 'Date / time', 22), textColumn('receipt_number', 'Receipt no.', 18), textColumn('order_number', 'Order no.', 18), textColumn('items', 'Items', 40), textColumn('tender', 'Tender allocations', 30), textColumn('subtotal', 'Subtotal', 18), textColumn('discount', 'Discount', 18), textColumn('vat', 'VAT / tax', 18), textColumn('total', 'Receipt total', 18), textColumn('status', 'Status', 14), textColumn('snapshot', 'Company snapshot', 22)], rows: receiptRows },
+    ],
+    notes: ['The ledger section contains the financial charges, payments and refunds. POS Receipt Details is a reference-only appendix and is not added again to the ledger totals. Do not distribute outside the authorized guest-account workflow.'],
   });
 }
 
@@ -433,38 +454,34 @@ export function buildFinalSettlementInvoiceDefinition({
   const departure = cleanText(selected.departure ?? selected.check_out ?? selected.checkOut);
   const roomLabel = cleanText(room.number ?? selected.room_number ?? header.roomNumber, cleanText(selected.room_id, '—'));
   const reservationRef = String(selected.id || '');
-  const receiptRows = (receipts || []).map((receipt) => ({
-    receipt_number: cleanText(receipt.receipt_number ?? receipt.order_number, String(receipt.id || '').slice(0, 8)),
+  const receiptDocuments = (receipts || []).map((receipt) => ({ receipt, document: buildReceiptDocument(receipt) }));
+  const receiptRows = receiptDocuments.map(({ receipt, document }) => ({
+    receipt_number: document.receiptNumber || 'Legacy / unnumbered',
     receipt_id: String(receipt.id || ''),
-    order_number: cleanText(receipt.order_number, '—'),
-    room: cleanText(receipt.room_number, roomLabel),
-    date: dateLabel(receipt.created_at),
-    table: cleanText(receipt.table_number, '—'),
-    payment_method: cleanText(receipt.payment_method, '—'),
-    subtotal: toNumber(receipt.subtotal),
-    discount: toNumber(receipt.discount_amount),
-    tax: toNumber(receipt.vat),
-    total: toNumber(receipt.total),
-    folio_charge: cleanText(receipt.folio_charge_id, 'Not linked'),
+    order_number: cleanText(document.orderNumber, '—'),
+    room: cleanText(document.roomNumber, roomLabel),
+    date: dateLabel(document.createdAt),
+    table: cleanText(document.tableNumber, '—'),
+    payment_method: document.paymentAllocations.length > 1
+      ? document.paymentAllocations.map((allocation) => `${allocation.method}: ${toNumber(allocation.amount).toFixed(2)}${allocation.reservationId ? ` · res ${allocation.reservationId.slice(0, 8)}` : ''}${allocation.folioChargeId ? ` · folio ${allocation.folioChargeId.slice(0, 8)}` : ''}`).join(' · ')
+      : cleanText(document.paymentMethod, '—'),
+    subtotal: document.totals.subtotal,
+    discount: document.totals.discountAmount,
+    tax: document.totals.vat,
+    total: document.totals.total,
+    folio_charge: cleanText(receipt.folio_charge_id, document.paymentAllocations.map((allocation) => allocation.folioChargeId).filter(Boolean).join(', '), 'Not linked'),
+    receipt_status: document.status,
   }));
-  const itemRows = (receipts || []).flatMap((receipt) => (Array.isArray(receipt.items) ? receipt.items : []).map((item) => {
-    const quantity = toNumber(item.qty ?? item.quantity ?? item.count ?? 1);
-    const unitPrice = toNumber(item.unit_price ?? item.price ?? item.selling_price ?? 0);
-    const lineTotal = toNumber(item.total ?? item.line_total ?? item.amount ?? unitPrice * quantity);
-    const modifiers = Array.isArray(item.modifiers)
-      ? item.modifiers.map((modifier) => typeof modifier === 'string' ? modifier : cleanText(modifier.name ?? modifier.label ?? modifier.value)).filter(Boolean).join(', ')
-      : '';
-    return {
-      receipt_number: cleanText(receipt.receipt_number ?? receipt.order_number, String(receipt.id || '').slice(0, 8)),
-      order_number: cleanText(receipt.order_number, '—'),
-      date: dateLabel(receipt.created_at),
-      item: cleanText(item.name ?? item.item_name ?? item.product_name, 'Unnamed item'),
-      modifiers,
-      quantity,
-      unit_price: unitPrice,
-      line_total: lineTotal,
-    };
-  }));
+  const itemRows = receiptDocuments.flatMap(({ document }) => document.items.map((item) => ({
+    receipt_number: document.receiptNumber || 'Legacy / unnumbered',
+    order_number: cleanText(document.orderNumber, '—'),
+    date: dateLabel(document.createdAt),
+    item: item.name,
+    modifiers: item.modifiers.join(', '),
+    quantity: item.quantity,
+    unit_price: item.unitPrice,
+    line_total: item.lineTotal,
+  })));
   const ledgerRows = [
     ...(charges || []).map((charge) => ({
       date: dateLabel(charge.created_at),
@@ -710,25 +727,59 @@ export function buildShiftReportDefinition(report, { propertyName, generatedBy }
         { category: 'All Items', quantity: money(report?.itemsSold), gross_sales: money(report?.grossSales) },
       ] },
     ],
-    notes: ['Split tender exceptions are shown by receipt. Only recorded allocation amounts appear in confirmed payment-method totals; missing or unallocated amounts are not assigned to a tender.', 'The document includes internal shift financial and transaction information. Apply existing Shift Reports access restrictions. Thermal Re-print and Print & Close Shift are not affected.'],
+    notes: [
+      'Split tender exceptions are shown by receipt. Only recorded allocation amounts appear in confirmed payment-method totals; missing or unallocated amounts are not assigned to a tender.',
+      ...truncationNotes({ truncated: report?.detailTruncated, cap: report?.truncationCap }),
+      ...(report?.authorityNote ? [report.authorityNote] : []),
+      'The document includes internal shift financial and transaction information. Apply existing Shift Reports access restrictions. Thermal Re-print and Print & Close Shift are not affected.',
+    ],
   });
 }
 
 
-export function buildManagementReportDefinition({ report = {}, sales = {}, from, to, propertyName, generatedBy }) {
+const truncationNotes = ({ truncated = false, cap = 500 } = {}) => (truncated
+  ? [`Report truncated: only the first ${Number(cap) || 500} server-filtered rows are included. Narrow the date range to include every matching record.`]
+  : []);
+
+export function buildManagementReportDefinition({
+  report = {},
+  sales = {},
+  from,
+  to,
+  propertyName,
+  generatedBy,
+  canViewValuation = false,
+}) {
   const hotel = report?.hotel || {};
   const inventory = report?.inventory || {};
   const cashier = report?.cashier || {};
   const salesKpis = report?.sales || {};
+  const reconciliation = report?.reconciliation || {};
+  const showValuation = Boolean(canViewValuation)
+    && inventory.valuation_restricted !== true
+    && inventory.valuation !== null
+    && inventory.valuation !== undefined;
   const valueColumn = { key: 'value', label: 'Value', type: 'number', format: 'number', width: 18, align: 'right' };
   const moneyValueColumn = { ...valueColumn, format: 'currency', width: 22 };
+  const roomVariance = reconciliation.room_revenue_variance ?? hotel.room_revenue_variance ?? 0;
+  const taxDiscountVariance = reconciliation.pos_tax_discount_variance ?? salesKpis.pos_tax_discount_variance ?? 0;
+  const tenderVariance = reconciliation.pos_split_tender_variance ?? salesKpis.pos_split_tender_variance ?? 0;
   const summary = [
     metric('Room revenue', hotel.room_revenue, 'currency'),
+    metric('Room revenue variance', roomVariance, 'currency'),
     metric('POS net sales', salesKpis.pos_net, 'currency'),
-    metric('Inventory valuation', inventory.valuation, 'currency'),
+    metric('POS tender variance', tenderVariance, 'currency'),
+    ...(showValuation ? [metric('Inventory valuation', inventory.valuation, 'currency')] : []),
     metric('Open shifts', cashier.open_shifts),
     metric('Closed shifts', cashier.closed_shifts),
   ];
+  const notes = [
+    'Room revenue comes from non-reversed posted room folio lines. The variance compares it only with payments allocated to those room lines (or unallocated payments on room-only reservations); other posted folio payments are shown separately. POS net comes from posted receipts; voided receipts are excluded, and refunds, tax, discounts and split tender allocations are reported separately.',
+  ];
+  if (!showValuation) notes.push('Inventory valuation is withheld because the current role does not have stores.inventory.valuation.view.');
+  if (report?.phase4bSource === 'legacy' || reconciliation.unavailable) {
+    notes.push('Corrected reconciliation SQL is not available on this database yet; variance fields are marked unavailable until the Phase 4B migration is applied.');
+  }
   return createReportDefinition({
     key: 'management-report', title: 'Management Report',
     subtitle: 'PMS, POS, cashier and inventory KPIs from the selected Kenya business-date range',
@@ -736,23 +787,272 @@ export function buildManagementReportDefinition({ report = {}, sales = {}, from,
     sections: [
       { name: 'hotel-kpis', title: 'Hotel KPIs', columns: [textColumn('metric', 'Metric', 30), valueColumn], rows: [
         ['Sellable rooms', hotel.sellable_rooms], ['Available room nights', hotel.available_room_nights], ['Occupied room nights', hotel.occupied_room_nights],
-        ['Occupancy percent', hotel.occupancy_percent], ['Room revenue', hotel.room_revenue], ['ADR', hotel.adr], ['RevPAR', hotel.revpar],
+        ['Occupancy percent', hotel.occupancy_percent], ['Room revenue', hotel.room_revenue], ['Room folio revenue', hotel.room_folio_revenue ?? hotel.room_revenue],
+        ['Room-attributed payments', hotel.room_posted_payments], ['Room payments excluded from variance', hotel.room_payments_excluded_from_variance ?? 0], ['Room revenue variance', roomVariance], ['ADR', hotel.adr], ['RevPAR', hotel.revpar],
         ['Arrivals', hotel.arrivals], ['Departures', hotel.departures], ['Reservations', hotel.reservations],
       ].map(([label, value]) => ({ metric: label, value: toNumber(value) })) },
       { name: 'sales-kpis', title: 'POS Sales KPIs', columns: [textColumn('metric', 'Metric', 30), moneyValueColumn], rows: [
-        ['POS gross', salesKpis.pos_gross], ['POS tax', salesKpis.pos_tax], ['Discounts', salesKpis.discounts],
-        ['Refunds', salesKpis.refunds], ['Voids', salesKpis.voids], ['POS net', salesKpis.pos_net],
+        ['POS subtotal', salesKpis.pos_gross], ['POS posted total', salesKpis.pos_posted_total ?? salesKpis.pos_gross], ['POS tax', salesKpis.pos_tax], ['Discounts', salesKpis.discounts],
+        ['Refunds', salesKpis.refunds], ['Voids excluded', salesKpis.voids_excluded ?? salesKpis.voids], ['POS net', salesKpis.pos_net],
+        ['Tax / discount variance', taxDiscountVariance], ['Split tender allocated', salesKpis.pos_split_tender_allocated], ['Split tender variance', tenderVariance],
+      ].map(([label, value]) => ({ metric: label, value: toNumber(value) })) },
+      { name: 'reconciliation', title: 'Financial Reconciliation', columns: [textColumn('metric', 'Metric', 30), moneyValueColumn], rows: [
+        ['Room revenue variance', roomVariance], ['Room payments excluded from variance', hotel.room_payments_excluded_from_variance ?? 0], ['POS tax / discount variance', taxDiscountVariance],
+        ['POS split tender variance', tenderVariance], ['Voids excluded from POS net', reconciliation.voids_excluded ?? salesKpis.voids ?? 0],
       ].map(([label, value]) => ({ metric: label, value: toNumber(value) })) },
       { name: 'sales-by-department', title: 'Sales by Department', columns: [textColumn('department', 'Department', 28), sumColumn('qty', 'Quantity', 'quantity'), sumColumn('revenue', 'Revenue', 'currency', 22)], rows: (sales.departments || []).map((row) => ({ department: cleanText(row.department, 'Unassigned'), qty: toNumber(row.qty), revenue: toNumber(row.revenue) })) },
       { name: 'payment-methods', title: 'Payment Methods', columns: [textColumn('method', 'Payment type', 28), sumColumn('transactions', 'Transactions'), sumColumn('amount', 'Amount', 'currency', 22)], rows: (sales.payments || []).map((row) => ({ method: cleanText(row.method, 'Unspecified'), transactions: toNumber(row.transactions), amount: toNumber(row.amount) })) },
       { name: 'inventory-kpis', title: 'Inventory KPIs', columns: [textColumn('metric', 'Metric', 30), valueColumn], rows: [
-        ['Valuation', inventory.valuation], ['Purchases', inventory.purchases], ['Consumption quantity', inventory.consumption_qty],
+        ...(showValuation ? [['Valuation', inventory.valuation]] : []),
+        ['Purchases', inventory.purchases], ['Consumption quantity', inventory.consumption_qty],
         ['Wastage quantity', inventory.wastage_qty], ['Stock movements', inventory.stock_movements], ['Transfer orders', inventory.transfer_orders],
       ].map(([label, value]) => ({ metric: label, value: toNumber(value) })) },
       { name: 'cashier-controls', title: 'Cashier Controls', columns: [textColumn('metric', 'Metric', 30), valueColumn], rows: [
         ['Open shifts', cashier.open_shifts], ['Closed shifts', cashier.closed_shifts], ['Cash variance', cashier.cash_variance],
       ].map(([label, value]) => ({ metric: label, value: toNumber(value) })) },
     ],
-    notes: ['Values are limited to the live management and sales-detail RPC results for the active property. This report does not expand beyond the source queries.'],
+    notes,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Stores requisition and issue registers (Phase 1)
+// ---------------------------------------------------------------------------
+
+const statusLabel = (value) => cleanText(value, 'unknown').replaceAll('_', ' ');
+
+export function buildStoresRequisitionRegisterDefinition({ rows = [], from = '', to = '', propertyName, generatedBy, truncated = false, cap = 500 }) {
+  const data = (rows || []).map((row) => ({
+    req_no: cleanText(row.req_no),
+    status: statusLabel(row.status),
+    cost_centre: cleanText(row.cost_centre_name, 'Unassigned'),
+    requested_by: cleanText(row.requested_by_name, 'Unknown'),
+    priority: statusLabel(row.priority),
+    needed_by: row.needed_by || '',
+    lines: toNumber(row.line_count),
+    requested_qty: toNumber(row.total_requested),
+    approved_qty: toNumber(row.total_approved),
+    issued_qty: toNumber(row.total_issued),
+    created_at: row.created_at || '',
+  }));
+
+  return createReportDefinition({
+    key: 'stores-requisition-register',
+    title: 'Stores Requisition Register',
+    subtitle: 'Department stock requests, approvals and issued quantities',
+    propertyName,
+    period: { from, to },
+    filters: { period: from || to ? `${from || 'start'} to ${to || 'end'}` : 'All time' },
+    generatedBy,
+    summary: [
+      metric('Requisitions', data.length),
+      metric('Requested quantity', data.reduce((sum, row) => sum + row.requested_qty, 0)),
+      metric('Issued quantity', data.reduce((sum, row) => sum + row.issued_qty, 0)),
+    ],
+    sections: [{
+      name: 'requisitions',
+      title: 'Requisitions',
+      columns: [
+        textColumn('req_no', 'Requisition', 16),
+        textColumn('status', 'Status', 18),
+        textColumn('cost_centre', 'Cost centre', 24),
+        textColumn('requested_by', 'Requested by', 22),
+        textColumn('priority', 'Priority', 12),
+        dateColumn('needed_by', 'Needed by'),
+        numberColumn('lines', 'Lines', 'number', 10),
+        numberColumn('requested_qty', 'Requested', 'quantity'),
+        numberColumn('approved_qty', 'Approved', 'quantity'),
+        numberColumn('issued_qty', 'Issued', 'quantity'),
+        dateTimeColumn('created_at', 'Created'),
+      ],
+      rows: data,
+    }],
+    notes: [
+      'Quantities are shown in each line unit as entered; approved and issued totals are not converted to a common base unit.',
+      ...truncationNotes({ truncated, cap }),
+    ],
+  });
+}
+
+export function buildStoresIssueRegisterDefinition({ rows = [], from = '', to = '', propertyName, generatedBy, truncated = false, cap = 500 }) {
+  const data = (rows || []).map((row) => ({
+    issue_no: cleanText(row.issue_no),
+    requisition_no: cleanText(row.requisition_no, 'Direct issue'),
+    status: statusLabel(row.status),
+    cost_centre: cleanText(row.cost_centre_name, 'Unassigned'),
+    from_location: cleanText(row.from_location_name, '—'),
+    to_location: cleanText(row.to_location_name, 'Consumed'),
+    issued_by: cleanText(row.issued_by_name, 'Unknown'),
+    issued_at: row.issued_at || '',
+    received_at: row.received_at || '',
+    discrepancy: row.has_discrepancy ? 'Yes' : 'No',
+    lines: toNumber(row.line_count),
+  }));
+
+  return createReportDefinition({
+    key: 'stores-issue-register',
+    title: 'Stores Issue Register',
+    subtitle: 'Posted issue notes, their destinations and receipt status',
+    propertyName,
+    period: { from, to },
+    filters: { period: from || to ? `${from || 'start'} to ${to || 'end'}` : 'All time' },
+    generatedBy,
+    summary: [
+      metric('Issue notes', data.length),
+      metric('With discrepancy', data.filter((row) => row.discrepancy === 'Yes').length),
+      metric('Lines issued', data.reduce((sum, row) => sum + row.lines, 0)),
+    ],
+    sections: [{
+      name: 'issue-notes',
+      title: 'Issue notes',
+      columns: [
+        textColumn('issue_no', 'Issue note', 16),
+        textColumn('requisition_no', 'Requisition', 16),
+        textColumn('status', 'Status', 16),
+        textColumn('cost_centre', 'Cost centre', 22),
+        textColumn('from_location', 'From', 20),
+        textColumn('to_location', 'To', 20),
+        textColumn('issued_by', 'Issued by', 22),
+        dateTimeColumn('issued_at', 'Issued'),
+        dateTimeColumn('received_at', 'Received'),
+        textColumn('discrepancy', 'Discrepancy', 12),
+        numberColumn('lines', 'Lines', 'number', 10),
+      ],
+      rows: data,
+    }],
+    notes: [
+      'Cost values are deliberately excluded from this register. Costed issue details require the stores.costs.view permission.',
+      ...truncationNotes({ truncated, cap }),
+    ],
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Stores transfer register and printable transfer note (Phase 2)
+// ---------------------------------------------------------------------------
+
+export function buildStoresTransferRegisterDefinition({ rows = [], from = '', to = '', propertyName, generatedBy, truncated = false, cap = 500 }) {
+  const data = (rows || []).map((row) => ({
+    transfer_no: cleanText(row.document_no, 'Unnumbered'),
+    status: statusLabel(row.status),
+    from_location: cleanText(row.from_location_name, 'Source'),
+    to_location: cleanText(row.to_location_name, 'Destination'),
+    lines: toNumber(row.line_count),
+    created_at: row.created_at || '',
+    dispatched_at: row.dispatched_at || '',
+    expected_at: row.expected_at || '',
+    received_at: row.received_at || '',
+    overdue: row.is_overdue ? 'Yes' : 'No',
+    discrepancy: Array.isArray(row.discrepancies) && row.discrepancies.length > 0 ? 'Yes' : 'No',
+    reference: cleanText(row.reference, '—'),
+  }));
+
+  return createReportDefinition({
+    key: 'stores-transfer-register',
+    title: 'Stores Transfer Register',
+    subtitle: 'Dispatch, receipt, overdue status and discrepancies for stock transfers',
+    propertyName,
+    period: { from, to },
+    filters: { period: from || to ? `${from || 'start'} to ${to || 'end'}` : 'All time' },
+    generatedBy,
+    summary: [
+      metric('Transfers', data.length),
+      metric('In transit', data.filter((row) => ['In transit', 'Dispatched'].includes(row.status)).length),
+      metric('Overdue', data.filter((row) => row.overdue === 'Yes').length),
+      metric('With discrepancy', data.filter((row) => row.discrepancy === 'Yes').length),
+    ],
+    sections: [{
+      name: 'stock-transfers',
+      title: 'Stock transfers',
+      columns: [
+        textColumn('transfer_no', 'Transfer', 16),
+        textColumn('status', 'Status', 16),
+        textColumn('from_location', 'From', 22),
+        textColumn('to_location', 'To', 22),
+        numberColumn('lines', 'Lines', 'number', 10),
+        dateTimeColumn('created_at', 'Created'),
+        dateTimeColumn('dispatched_at', 'Dispatched'),
+        dateTimeColumn('expected_at', 'Expected'),
+        dateTimeColumn('received_at', 'Received'),
+        textColumn('overdue', 'Overdue', 12),
+        textColumn('discrepancy', 'Discrepancy', 14),
+        textColumn('reference', 'Reference', 20),
+      ],
+      rows: data,
+    }],
+    notes: [
+      'Quantities and costs are deliberately excluded from this register. Open a transfer note for line-level detail.',
+      'An empty received timestamp means the transfer has not been confirmed.',
+      ...truncationNotes({ truncated, cap }),
+    ],
+  });
+}
+
+export function buildStoresTransferNoteDefinition({
+  transfer = {},
+  lines = [],
+  propertyName,
+  generatedBy,
+}) {
+  const detail = (Array.isArray(lines) ? lines : []).map((line) => ({
+    product_id: cleanText(line.product_id),
+    line_no: toNumber(line.line_no),
+    qty: toNumber(line.qty),
+    dispatched_qty: toNumber(line.dispatched_qty),
+    received_qty: toNumber(line.received_qty),
+    product: cleanText(line.product_name || line.name, line.product_id || 'Stock item'),
+  }));
+
+  return createReportDefinition({
+    key: 'stores-transfer-note',
+    title: 'Stock Transfer Note',
+    subtitle: `${cleanText(transfer.document_no, 'Unnumbered transfer')} · ${statusLabel(transfer.status)}`,
+    propertyName,
+    period: { from: '', to: '' },
+    generatedBy,
+    summary: [
+      metric('Lines', detail.length),
+      metric('Expected quantity', detail.reduce((sum, row) => sum + row.qty, 0)),
+      metric('Dispatched quantity', detail.reduce((sum, row) => sum + row.dispatched_qty, 0)),
+      metric('Received quantity', detail.reduce((sum, row) => sum + row.received_qty, 0)),
+    ],
+    sections: [
+      {
+        name: 'transfer-details',
+        title: 'Transfer details',
+        columns: [
+          textColumn('field', 'Field', 28),
+          textColumn('value', 'Value', 58),
+        ],
+        rows: [
+          { field: 'Transfer number', value: cleanText(transfer.document_no, '—') },
+          { field: 'Status', value: statusLabel(transfer.status) },
+          { field: 'From', value: cleanText(transfer.from_location_name, '—') },
+          { field: 'To', value: cleanText(transfer.to_location_name, '—') },
+          { field: 'Reference', value: cleanText(transfer.reference, '—') },
+          { field: 'Created', value: cleanText(transfer.created_at, '—') },
+          { field: 'Dispatched', value: cleanText(transfer.dispatched_at, '—') },
+          { field: 'Expected', value: cleanText(transfer.expected_at, '—') },
+          { field: 'Received', value: cleanText(transfer.received_at, '—') },
+          { field: 'Notes', value: cleanText(transfer.notes, '—') },
+        ],
+      },
+      {
+        name: 'transfer-lines',
+        title: 'Transfer lines',
+        columns: [
+          numberColumn('line_no', 'Line', 'number', 10),
+          textColumn('product', 'Product', 36),
+          numberColumn('qty', 'Expected', 'quantity', 14),
+          numberColumn('dispatched_qty', 'Dispatched', 'quantity', 14),
+          numberColumn('received_qty', 'Received', 'quantity', 14),
+        ],
+        rows: detail,
+      },
+    ],
+    notes: [
+      'No cost values are printed. This note records quantities and confirmation status only.',
+      'A discrepancy is recorded when received quantity differs from dispatched quantity.',
+    ],
   });
 }

@@ -15,7 +15,7 @@ import { getPrinters, getAssignments, printVoidTicket } from '@/services/printSe
 import { getPropertySettings } from '@/services/settingsService';
 import { inventoryService } from '@/services/inventoryService';
 import { posPhase3Service } from '@/services/posPhase3Service';
-import { filterPosMenuItems, getPosStockStatus } from '@/components/pos/stockStatus';
+import { filterPosMenuItems, getPosTileAvailability } from '@/components/pos/stockStatus';
 
 export default function OrderTaking({ table, orderLines, setOrderLines, onSendToKitchen, onBill, onMoveTable, orderNumber: orderNumberProp }) {
   const store = useStore();
@@ -36,6 +36,7 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
   const [menuItems, setMenuItems] = useState([]);
   const [menuCategories, setMenuCategories] = useState([]);
   const [menuCategoryStyles, setMenuCategoryStyles] = useState({});
+  const [compositeAvailability, setCompositeAvailability] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [menuError, setMenuError] = useState('');
   const [menuSearch, setMenuSearch] = useState('');
@@ -51,21 +52,34 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
     setMenuLoading(true);
     setMenuError('');
     try {
-      const [rows, categoryRows] = await Promise.all([
+      const [rows, categoryRows, availabilityRows] = await Promise.all([
         inventoryService.listPosMenu(propertyId),
-        inventoryService.listPosCategories(propertyId).catch((error) => {
+        inventoryService.listPosCategoriesAdmin(propertyId).catch((error) => {
           console.warn('[POS] category catalogue unavailable; deriving categories from products', error);
+          return [];
+        }),
+        inventoryService.listCompositeStockAvailability(propertyId).catch((error) => {
+          console.warn('[POS] composite availability unavailable', error);
           return [];
         })
       ]);
-      if (rows.length) {
-        setMenuItems(rows.map((p) => ({ ...p, id: p.id, productId: p.id, name: p.name, price: Number(p.selling_price || 0), category: p.category || 'General', center: p.production_center || 'Kitchen', stock: Number(p.current_stock ?? 0), minimumStock: Number(p.min_stock ?? 0), unit: p.unit || 'pcs' })));
+      setCompositeAvailability(availabilityRows || []);
+      const activeCategories = categoryRows.filter((category) => category.active !== false);
+      const activeCategoryNames = [...new Set(activeCategories.map((category) => category.name).filter(Boolean))];
+      const disabledCategoryNames = new Set(categoryRows.filter((category) => category.active === false).map((category) => category.name).filter(Boolean));
+      // Hide products whose category was disabled in the manager, but keep
+      // products whose category has no catalogue row (legacy data) visible so
+      // the till never goes blank because the catalogue is incomplete.
+      const visibleRows = disabledCategoryNames.size
+        ? rows.filter((product) => !disabledCategoryNames.has(product.category || 'General'))
+        : rows;
+      if (visibleRows.length) {
+        setMenuItems(visibleRows.map((p) => ({ ...p, id: p.id, productId: p.id, name: p.name, inventory_tracking_mode: p.inventory_tracking_mode || 'direct', price: Number(p.selling_price || 0), category: p.category || 'General', center: p.production_center || 'Kitchen', stock: Number(p.current_stock ?? 0), minimumStock: Number(p.min_stock ?? 0), unit: p.unit || 'pcs' })));
       } else {
         setMenuItems([]);
       }
-      const configuredCategories = [...new Set(categoryRows.map((category) => category.name).filter(Boolean))];
-      setMenuCategoryStyles(Object.fromEntries(categoryRows.map((category) => [category.name, category])));
-      setMenuCategories(configuredCategories.length ? configuredCategories : [...new Set(rows.map((p) => p.category || 'General'))]);
+      setMenuCategoryStyles(Object.fromEntries(activeCategories.map((category) => [category.name, category])));
+      setMenuCategories(activeCategoryNames.length ? activeCategoryNames : [...new Set(rows.map((p) => p.category || 'General'))]);
     } catch (error) {
       console.warn('[POS] menu catalogue unavailable', error);
       setMenuItems([]); setMenuCategories([]);
@@ -101,7 +115,11 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
     loadPosMenu();
     const refresh = () => loadPosMenu();
     window.addEventListener('olitech:menu-updated', refresh);
-    return () => window.removeEventListener('olitech:menu-updated', refresh);
+    const unsubscribe = inventoryService.subscribePosMenu(propertyId, refresh);
+    return () => {
+      window.removeEventListener('olitech:menu-updated', refresh);
+      unsubscribe();
+    };
   }, [propertyId]);
 
   const commitItem = (item, selected = []) => {
@@ -271,17 +289,24 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
           const results = await Promise.all(targets.map(printer => printVoidTicket(printer, {
             propertyId,
             voidId: voidRow.id,
+            voidNumber: voidRow.void_number,
             tableNo: tableLabel(table),
             waiterName: store.getSession(table.id)?.waiter || '',
-            checkNo: orderNumber,
+            orderNumber,
+            orderCreatedAt: table.created_at || table.createdAt || null,
             item: voidRow.item_name,
+            modifiers: removeTarget.line?.modifiers || [],
+            note: removeTarget.line?.prepNote || removeTarget.line?.notes || '',
             removedQty: voidRow.removed_qty,
             originalQty: voidRow.original_qty,
             newQty: voidRow.new_qty,
             reason: voidRow.reason,
             removedBy: voidRow.removed_by_name || staffName,
+            approvedByName: voidRow.approved_by_name || '',
+            managerSignature: voidRow.manager_signature || '',
             timestamp: voidRow.created_at,
             category: voidRow.category,
+            settings,
           })));
           if (results.some(r => r.outcome === 'uncertain')) setRemoveError('Item voided. The void slip may already have printed — check the paper before reprinting it.');
           else if (!results.some(r => r.ok)) setRemoveError('Item voided, but the void slip did not print. Check the assigned printer.');
@@ -346,27 +371,19 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
       if (assignedOrderDepartments.length) return !assignedOrderDepartments.includes(key);
       return !assignedOrderCenters.includes(/bar|drink/i.test(key) ? 'bar' : 'kitchen');
     });
+  const compositeAvailabilityByMenu = compositeAvailability.reduce((map, row) => {
+    const key = row.menu_product_id;
+    if (!map[key]) map[key] = { maxSellableQty: Number(row.max_sellable_qty ?? Infinity), components: [] };
+    map[key].maxSellableQty = Math.min(map[key].maxSellableQty, Number(row.max_sellable_qty ?? Infinity));
+    map[key].components.push(row);
+    return map;
+  }, {});
   const categoryMenuItems = activeCategory ? menuItems.filter((item) => item.category === activeCategory) : menuItems;
   const visibleMenuItems = filterPosMenuItems(categoryMenuItems, menuSearch);
   const categoryCounts = menuItems.reduce((counts, item) => {
     counts[item.category] = (counts[item.category] || 0) + 1;
     return counts;
   }, {});
-  const categoryTileStyles = [
-    'border-[var(--primary)] bg-[var(--primary-soft)]',
-    'border-[var(--accent)] bg-[var(--warning-soft)]',
-    'border-[var(--info)] bg-[var(--info-soft)]',
-    'border-[var(--success)] bg-[var(--success-soft)]',
-    'border-[var(--border)] bg-[var(--sidebar)]',
-    'border-[var(--room-occupied)] bg-[var(--primary-soft)]'
-  ];
-
-  // Colour categories by name so tiles keep their colour when the category order changes.
-  const categoryStyleFor = (name) => {
-    let hash = 0;
-    for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-    return categoryTileStyles[hash % categoryTileStyles.length];
-  };
 
   return (
     <div className="pos-shell flex h-full min-h-0 flex-col overflow-hidden bg-[var(--canvas)] lg:flex-row">
@@ -428,8 +445,8 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                style={{ backgroundColor: menuCategoryStyles[cat]?.tile_color || undefined, color: menuCategoryStyles[cat]?.tile_text_color || undefined, borderColor: menuCategoryStyles[cat]?.tile_color || undefined, ...(menuCategoryStyles[cat]?.tile_image_url ? { backgroundImage: `linear-gradient(var(--overlay-scrim),var(--overlay-scrim)),url("${menuCategoryStyles[cat].tile_image_url}")`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}
-                className={`group relative flex aspect-square min-w-0 flex-col justify-end overflow-hidden rounded-xl border-2 p-2 text-center shadow-sm transition-all hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 ${categoryStyleFor(cat)}`}
+                style={{ backgroundColor: menuCategoryStyles[cat]?.tile_color || 'var(--primary)', color: 'var(--on-primary)', borderColor: menuCategoryStyles[cat]?.tile_color || 'var(--primary)', ...(menuCategoryStyles[cat]?.tile_image_url ? { backgroundImage: `linear-gradient(var(--overlay-scrim),var(--overlay-scrim)),url("${menuCategoryStyles[cat].tile_image_url}")`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}
+                className="relative flex aspect-square min-w-0 flex-col justify-end overflow-hidden rounded-xl border-2 p-2 text-center shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2"
                 aria-label={`Open ${cat}, ${categoryCounts[cat] || 0} products`}
               >
                 <Folder size={16} className="absolute right-2 top-2" aria-hidden="true" />
@@ -450,37 +467,52 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
             {!activeCategory && menuSearch.trim() && (
               <div className="mb-3 text-xs font-semibold text-[var(--text-muted)]">{visibleMenuItems.length} matching products across all categories</div>
             )}
-            <div id="pos-product-grid" className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8">
+            <div id="pos-product-grid" className="grid w-full content-start gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(max(112px, calc((100% - 50px) / 6)), 1fr))', maxWidth: '1190px', marginInline: 'auto' }}>
               {visibleMenuItems.map((item) => {
                 const inOrderQty = orderLines.reduce((qty, line) => qty + ((line.baseProductId || line.productId || line.id) === (item.productId || item.id) ? Number(line.qty || 0) : 0), 0);
-                const stockStatus = menuItems.length > 0 ? getPosStockStatus(item.stock, item.minimumStock) : 'unknown';
-                const outOfStock = stockStatus === 'out-of-stock';
-                const lowStock = stockStatus === 'low-stock';
+                const compositeStock = compositeAvailabilityByMenu[item.productId || item.id];
+                const tileAvailability = getPosTileAvailability(item, compositeStock?.components || []);
+                const stockStatus = menuItems.length > 0 ? tileAvailability.status : 'unknown';
+                const componentOutOfStock = tileAvailability.componentOutOfStock;
+                const componentLowStock = tileAvailability.componentLowStock;
+                const outOfStock = tileAvailability.outOfStock;
+                const hasPhoto = Boolean(item.tile_image_url);
+                const tileStyle = hasPhoto
+                  ? { backgroundColor: 'var(--surface)', color: 'var(--text)', borderColor: 'var(--border)' }
+                  : { backgroundColor: item.tile_color || 'var(--primary)', color: 'var(--on-primary)', borderColor: item.tile_color || 'var(--primary)' };
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => addItem(item)}
-                    disabled={outOfStock || modifierLoading}
-                    aria-label={`${item.name}, ${outOfStock ? 'out of stock' : lowStock ? 'low stock' : formatKes(item.price)}`}
-                    style={{ backgroundColor: item.tile_color || undefined, color: item.tile_text_color || undefined, borderColor: item.tile_color || undefined, ...(item.tile_image_url ? { backgroundImage: `linear-gradient(var(--overlay-scrim),var(--overlay-scrim)),url("${item.tile_image_url}")`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }}
-                    className={`relative flex aspect-square min-w-0 flex-col justify-between overflow-hidden rounded-xl border-2 p-2 text-left transition-all active:scale-[.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 ${outOfStock ? 'cursor-not-allowed border-[var(--danger)] bg-[var(--danger-soft)] opacity-75' : inOrderQty > 0 ? 'border-[var(--primary)] bg-[var(--primary-soft)] shadow-sm' : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)] hover:bg-[var(--primary-soft)]'}`}
+                    disabled={outOfStock || tileAvailability.availabilityUnknown || modifierLoading}
+                    aria-label={`${item.name}, ${outOfStock ? 'out of stock' : tileAvailability.availabilityUnknown ? 'component stock check unavailable' : stockStatus === 'low-stock' ? 'low stock' : formatKes(item.price)}`}
+                    style={tileStyle}
+                    className={"relative flex h-[142px] min-w-0 flex-col items-stretch overflow-hidden rounded-xl border p-2 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 " + (outOfStock ? "cursor-not-allowed opacity-60" : inOrderQty > 0 ? "border-[var(--primary)] ring-1 ring-[var(--primary)]" : "")}
                   >
-                    <div className="flex w-full items-start justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-muted)]">{item.category}</span>
-                      {inOrderQty > 0 && (
-                        <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-xs font-extrabold text-[var(--on-primary)]">{inOrderQty}</span>
-                      )}
-                    </div>
-                    <div className="my-2 w-full break-words text-center text-[11px] font-bold leading-tight sm:text-xs">{item.name}{item.sku && <span className="mt-1 block text-[9px] font-semibold tracking-wide opacity-80">SKU {item.sku}</span>}</div>
-                    <div className="flex w-full items-end justify-between gap-2">
-                      <span className="text-sm font-extrabold text-[var(--primary)]">{formatKes(item.price)}</span>
-                      {stockStatus !== 'unknown' && (
-                        <span className={`text-[10px] font-bold ${outOfStock ? 'text-[var(--danger-text)]' : lowStock ? 'text-[var(--warning-text)]' : 'text-[var(--text-muted)]'}`}>
-                          {outOfStock ? 'OUT OF STOCK' : lowStock ? `LOW · ${item.stock} ${item.unit}` : `${item.stock} ${item.unit}`}
+                    {tileAvailability.availabilityUnknown && (
+                      <span className="absolute bottom-1.5 right-1.5 z-10 rounded-md bg-[var(--warning-soft)] px-1.5 py-1 text-[9px] font-bold text-[var(--warning-text)]" title="Component stock could not be verified. Retry the menu refresh before selling this item.">STOCK CHECK</span>
+                    )}
+                    {compositeStock && (componentOutOfStock || componentLowStock) && (
+                      <span className="absolute bottom-1.5 right-1.5 z-10 rounded-md bg-[var(--warning-soft)] px-1.5 py-1 text-[9px] font-bold text-[var(--warning-text)]" title={compositeStock.components.filter(component => component.stock_status !== 'available').map(component => component.component_name).join(', ')}>
+                        {componentOutOfStock ? 'COMPONENT OUT' : 'COMPONENT LOW'}
+                      </span>
+                    )}
+                    {inOrderQty > 0 && (
+                      <span className="absolute right-1.5 top-1.5 z-10 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[10px] font-extrabold text-[var(--on-primary)] shadow">{inOrderQty}</span>
+                    )}
+                    <span className="flex h-[64px] w-full shrink-0 items-center justify-center overflow-hidden rounded-lg">
+                      {hasPhoto ? (
+                        <img src={item.tile_image_url} alt="" loading="lazy" className="h-full w-full object-contain" />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center rounded-lg text-xs font-bold opacity-20" aria-hidden="true">
+                          {item.name?.trim()?.charAt(0)?.toUpperCase() || '•'}
                         </span>
                       )}
-                    </div>
+                    </span>
+                    <span className="mt-1 line-clamp-2 min-h-[2rem] w-full min-w-0 text-[11px] font-medium leading-4 [overflow-wrap:anywhere]">{item.name}</span>
+                    <span className="mt-auto block min-h-[22px] w-full shrink-0 truncate rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-center text-xs font-extrabold leading-4 tabular-nums text-[var(--danger-text)] shadow-sm">{formatKes(item.price)}</span>
+                    {outOfStock && <span className="absolute inset-x-2 top-[52px] z-10 rounded bg-[var(--danger)]/95 px-1 py-0.5 text-center text-[9px] font-bold text-[var(--danger-foreground)]">OUT OF STOCK</span>}
                   </button>
                 );
               })}

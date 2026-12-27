@@ -12,21 +12,14 @@ export default function ForgotPassword() {
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [sent, setSent] = useState(false);
-	// Dev-only convenience: since there's no email server wired up yet, we
-	// surface the generated reset link directly instead of silently
-	// "sending" it nowhere. Remove once a real email/backend is connected.
-	const [devResetLink, setDevResetLink] = useState(null);
 
 	const handleSubmit = async (e) => {
 		e.preventDefault();
 		setError("");
 		setLoading(true);
 		try {
-			const result = await authService.requestPasswordReset({ email });
+			await authService.requestPasswordReset({ email });
 			setSent(true);
-			if (result.resetToken) {
-				setDevResetLink(`${window.location.origin}/reset-password?token=${result.resetToken}`);
-			}
 		} catch (err) {
 			setError(err.message || "Failed to send reset link");
 		} finally {
@@ -46,14 +39,6 @@ export default function ForgotPassword() {
 					</Link>
 				}
 			>
-				{devResetLink && (
-					<div className="text-sm text-muted-foreground space-y-2">
-						<p>No email server is connected yet, so here's your reset link directly:</p>
-						<Link to={devResetLink.replace(window.location.origin, "")} className="block break-all text-primary hover:underline">
-							{devResetLink}
-						</Link>
-					</div>
-				)}
 			</AuthLayout>
 		);
 	}

@@ -31,6 +31,10 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppUrl}
+AppSupportURL={#AppUrl}
+AppUpdatesURL={#AppUrl}
+AppContact=OliTechs Support
+AppComments=OliTechs Print Agent for local printer connectivity.
 DefaultDirName={autopf}\OliTechs\Print Agent
 DefaultGroupName=OliTechs Print Agent
 DisableProgramGroupPage=yes
@@ -70,11 +74,12 @@ Name: "{group}\Print agent logs"; Filename: "{commonappdata}\OliTechs\PrintAgent
 Name: "{group}\Uninstall OliTechs Print Agent"; Filename: "{uninstallexe}"
 
 ; The service is registered in [Code] (RunServiceInstaller) so a failure can be
-; shown to staff instead of being swallowed by a hidden window. Only the pairing
-; dialog lives here, and it is skipped when the service did not install.
+; shown to staff instead of being swallowed by a hidden window. The pairing
+; dialog is interactive only: an unattended install must never wait for a code
+; that nobody is there to type.
 [Run]
 ; Optional but recommended: pair immediately with the code from Settings → Printers.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\pair-workstation.ps1"""; Description: "Pair this computer with OliTechs now (recommended)"; StatusMsg: "Opening the pairing step…"; Flags: postinstall runhidden waituntilterminated runasoriginaluser; Check: ServiceInstalledOk
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\pair-workstation.ps1"""; Description: "Pair this computer with OliTechs now (recommended)"; StatusMsg: "Opening the pairing step…"; Flags: postinstall runhidden waituntilterminated runasoriginaluser; Check: ShouldOfferPairing
 
 [UninstallRun]
 ; Scripts live with the agent that ships them, not beside WinSW.exe.
@@ -88,10 +93,12 @@ Type: filesandordirs; Name: "{app}"
 [Code]
 var
   ServiceInstallFailed: Boolean;
+  ServiceInstallExitCode: Integer;
 
 function InitializeSetup(): Boolean;
 begin
   ServiceInstallFailed := False;
+  ServiceInstallExitCode := 0;
   Result := True;
 end;
 
@@ -144,6 +151,40 @@ begin
   Result := not ServiceInstallFailed;
 end;
 
+{ In very silent mode Inno can swallow a CurStepChanged exception and still
+  return exit code 0. This hook is called whenever Setup would otherwise
+  report success, so it turns a known service-install failure into a non-zero
+  result that scripts and CI can detect. }
+function GetCustomSetupExitCode: Integer;
+begin
+  if (not ServiceInstallFailed) or (ServiceInstallExitCode = 0) then
+    Result := 0
+  else if ServiceInstallExitCode > 0 then
+    Result := ServiceInstallExitCode
+  else
+    Result := 1;
+end;
+
+{ A silent install has nobody to answer the pairing window. The Start-menu entry
+  remains available so staff can pair later. }
+function ShouldOfferPairing(): Boolean;
+begin
+  Result := (not WizardSilent) and ServiceInstalledOk;
+end;
+
+procedure ShowServiceInstallFailure(const Details: String);
+begin
+  SuppressibleMsgBox(
+    'The OliTechs Print Agent service could not be installed.' + #13#10#13#10 +
+    Details + #13#10#13#10 +
+    'Printing will not work until this is fixed.' + #13#10 +
+    'Please restart Windows and run this installer again. If the problem continues, ' +
+    'contact OliTechs support and provide this log file:' + #13#10 +
+    ExpandConstant('{commonappdata}\OliTechs\PrintAgent\logs\install-service.log') + #13#10#13#10 +
+    'Support: ' + ExpandConstant('{#AppUrl}'),
+    mbError, MB_OK, IDOK);
+end;
+
 procedure RunServiceInstaller();
 var
   Code: Integer;
@@ -154,24 +195,26 @@ begin
     ' -WinSWPath "' + ExpandConstant('{app}\service\WinSW.exe') + '"' +
     ' -NodeExe "' + ExpandConstant('{app}\node\node.exe') + '"';
 
+#ifdef ForceServiceInstallFailure
+  { CI-only fixture: compile with /DForceServiceInstallFailure to exercise the
+    silent-install failure path without altering the packaged service script. }
+  Code := 73;
+#else
+  Code := -1;
   if not Exec('powershell.exe', Params, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
     ServiceInstallFailed := True;
-    MsgBox('Windows could not start the OliTechs Print Agent service installer.' + #13#10#13#10 +
-      'Printing will not work until this is fixed. Restart the computer and run this installer again, ' +
-      'or send the log folder to support: ' + ExpandConstant('{commonappdata}\OliTechs\PrintAgent\logs'),
-      mbError, MB_OK);
+    ServiceInstallExitCode := 1;
+    ShowServiceInstallFailure('Windows could not launch the service installer.');
     exit;
   end;
+#endif
 
   if Code <> 0 then
   begin
     ServiceInstallFailed := True;
-    MsgBox('The OliTechs Print Agent service could not be installed (exit code ' + IntToStr(Code) + ').' + #13#10#13#10 +
-      'Printing will not work until this is fixed. Restart Windows and run this installer again.' + #13#10#13#10 +
-      'If it still fails, send this diagnostic file to OliTechs support:' + #13#10 +
-      ExpandConstant('{commonappdata}\\OliTechs\\PrintAgent\\logs\\install-service.log'),
-      mbError, MB_OK);
+    ServiceInstallExitCode := Code;
+    ShowServiceInstallFailure('The service installer returned exit code ' + IntToStr(Code) + '.');
   end;
 end;
 
@@ -180,5 +223,10 @@ begin
   if CurStep = ssInstall then
     StopExistingAgentService()
   else if CurStep = ssPostInstall then
+  begin
     RunServiceInstaller();
+    { Do not report success or return exit code 0 when a silent install failed. }
+    if ServiceInstallFailed then
+      RaiseException('OliTechs Print Agent service installation failed. See the install-service.log file in ProgramData.');
+  end;
 end;

@@ -14,6 +14,7 @@ function cleanProduct(row, propertyId, supplierId = null) {
     property_id: propertyId,
     sku: String(row.sku || '').trim() || null,
     name: String(row.name || '').trim(),
+    description: row.description == null ? null : String(row.description),
     category: String(row.category || 'General').trim() || 'General',
     unit: String(row.unit || 'pcs').trim() || 'pcs',
     current_stock: Number(row.current_stock ?? row.quantity ?? 0) || 0,
@@ -24,6 +25,18 @@ function cleanProduct(row, propertyId, supplierId = null) {
     supplier_id: supplierId || row.supplier_id || null,
     location: String(row.location || 'Main Store').trim() || 'Main Store',
     expiry_date: row.expiry_date || null,
+    pos_enabled: Boolean(row.pos_enabled),
+    pos_category: row.pos_category || null,
+    production_center: row.production_center || 'Kitchen',
+    pos_sort: Number(row.pos_sort || 0),
+    pos_active: row.pos_active !== false,
+    tile_color: row.tile_color || null,
+    tile_text_color: row.tile_text_color || null,
+    tile_image_url: row.tile_image_url || null,
+    track_stock: row.track_stock !== false,
+    stock_item_type: row.stock_item_type || 'standard',
+    base_unit: row.base_unit || row.unit || 'pcs',
+    inventory_tracking_mode: row.inventory_tracking_mode || (row.track_stock === false ? 'untracked' : 'direct'),
   };
 }
 
@@ -70,6 +83,48 @@ export const inventoryService = {
     return data || [];
   },
 
+  async listCompositeStockAvailability(propertyId) {
+    const { data, error } = await supabase.rpc('fn_list_composite_stock_availability', { p_property_id: propertyId });
+    if (error) throw new Error(error.message);
+    return data || [];
+  },
+
+  async listCompositeComponentHistory(propertyId, menuProductId, limit = 50) {
+    const { data, error } = await supabase.rpc('fn_list_composite_component_history', {
+      p_property_id: propertyId, p_menu_product_id: menuProductId, p_limit: limit,
+    });
+    if (error) throw new Error(error.message);
+    return data || [];
+  },
+
+  /**
+   * Management view of the category catalogue. Includes disabled categories so
+   * a manager can re-enable them, and keeps the cashier view unchanged.
+   */
+  async listPosCategoriesAdmin(propertyId) {
+    const { data, error } = await supabase.from('pos_menu_categories').select('*').eq('property_id', propertyId).order('sort_order').order('name');
+    if (error) throw new Error(error.message);
+    return data || [];
+  },
+
+  /**
+   * Management view of the POS catalogue. Unlike `fn_list_pos_menu` this
+   * returns disabled rows, `max_stock` and the tile visuals, so editing a
+   * product cannot silently reset values the cashier RPC does not expose.
+   */
+  async listPosMenuAdmin(propertyId) {
+    const { data, error } = await supabase
+      .from('products')
+      .select('id,sku,name,category,pos_category,pos_enabled,pos_active,unit,current_stock,min_stock,max_stock,selling_price,production_center,pos_sort,tile_color,tile_text_color,tile_image_url')
+      .eq('property_id', propertyId)
+      .or('pos_enabled.eq.true,pos_category.not.is.null')
+      .order('pos_category', { ascending: true, nullsFirst: false })
+      .order('pos_sort', { ascending: true })
+      .order('name', { ascending: true });
+    if (error) throw new Error(error.message);
+    return (data || []).map((product) => ({ ...product, category: product.pos_category || product.category || 'General' }));
+  },
+
   async upsertPosCategory({ propertyId, name, productionCenter = 'Kitchen', sortOrder = 0, tile_color = null, tile_text_color = null, tile_image_url = null }) {
     const clean = String(name || '').trim();
     if (!clean) throw new Error('Category name is required.');
@@ -81,8 +136,134 @@ export const inventoryService = {
     return data;
   },
 
+  /**
+   * Category rename / metadata update by primary key. Name is unique per
+   * property, so a rename never creates a duplicate row; products are moved to
+   * the new name so they stay visible on the till.
+   */
+  async updatePosCategory({ propertyId, id, name, productionCenter, active, tile_color, tile_text_color, tile_image_url }) {
+    const patch = {};
+    let previousName = null;
+    if (name !== undefined) {
+      const clean = String(name || '').trim();
+      if (!clean) throw new Error('Category name is required.');
+      const { data: existing, error: readError } = await supabase
+        .from('pos_menu_categories')
+        .select('name')
+        .eq('property_id', propertyId)
+        .eq('id', id)
+        .single();
+      if (readError) throw new Error(readError.message);
+      previousName = existing?.name || null;
+      if (previousName && previousName !== clean) {
+        const { data: clash, error: clashError } = await supabase
+          .from('pos_menu_categories')
+          .select('id')
+          .eq('property_id', propertyId)
+          .eq('name', clean)
+          .maybeSingle();
+        if (clashError) throw new Error(clashError.message);
+        if (clash?.id) throw new Error('A category with that name already exists.');
+      }
+      patch.name = clean;
+    }
+    if (productionCenter !== undefined) patch.production_center = productionCenter || 'Kitchen';
+    if (active !== undefined) patch.active = Boolean(active);
+    if (tile_color !== undefined) patch.tile_color = tile_color || null;
+    if (tile_text_color !== undefined) patch.tile_text_color = tile_text_color || null;
+    if (tile_image_url !== undefined) patch.tile_image_url = tile_image_url || null;
+    if (!Object.keys(patch).length) return null;
+    const { data, error } = await supabase.from('pos_menu_categories').update(patch).eq('property_id', propertyId).eq('id', id).select('*').single();
+    if (error) throw new Error(error.message);
+    if (previousName && patch.name && previousName !== patch.name) {
+      const { error: cascadeError } = await supabase
+        .from('products')
+        .update({ pos_category: patch.name })
+        .eq('property_id', propertyId)
+        .eq('pos_category', previousName);
+      if (cascadeError) throw new Error(`Category renamed, but products could not be moved: ${cascadeError.message}`);
+    }
+    return data;
+  },
+
+  async setPosCategoryActive({ propertyId, id, active }) {
+    return this.updatePosCategory({ propertyId, id, active });
+  },
+
+  /**
+   * Persist category display order. Only `sort_order` is written, so a reorder
+   * cannot overwrite a concurrent appearance edit.
+   */
+  async reorderPosCategories(propertyId, ordered = []) {
+    const results = await Promise.all(
+      ordered.map(({ id, sortOrder }) => supabase.from('pos_menu_categories').update({ sort_order: Number(sortOrder) || 0 }).eq('property_id', propertyId).eq('id', id)),
+    );
+    const failed = results.find((result) => result.error);
+    if (failed) throw new Error(failed.error.message);
+    return ordered.length;
+  },
+
+  async uploadPosMenuItemImage(propertyId, file) {
+    if (!propertyId || !file) throw new Error('Property and product photo are required.');
+    const allowed = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+    const extension = allowed[String(file.type || '').toLowerCase()];
+    if (!extension) throw new Error('Product photos must be JPG, PNG or WebP images.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('Product photos must be 5 MB or smaller.');
+    const unique = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const path = `${propertyId}/products/${unique}.${extension}`;
+    const { error } = await supabase.storage.from('property-logos').upload(path, file, {
+      upsert: false, contentType: file.type, cacheControl: '3600',
+    });
+    if (error) throw new Error(error.message || 'Product photo upload failed.');
+    const { data } = supabase.storage.from('property-logos').getPublicUrl(path);
+    if (!data?.publicUrl) throw new Error('The uploaded photo URL could not be created.');
+    return data.publicUrl;
+  },
+
   async updatePosMenuItemVisuals({ propertyId, id, tile_color, tile_text_color, tile_image_url }) {
-    return supabase.from('products').update({ tile_color: tile_color || null, tile_text_color: tile_text_color || null, tile_image_url: tile_image_url || null }).eq('property_id', propertyId).eq('id', id);
+    const { data, error } = await supabase.rpc('fn_update_pos_menu_item_visuals', {
+      p_property_id: propertyId,
+      p_product_id: id,
+      p_tile_color: tile_color || null,
+      p_tile_text_color: tile_text_color || null,
+      p_tile_image_url: tile_image_url || null,
+    });
+    if (error) throw new Error(error.message);
+    return { data, error: null };
+  },
+
+  subscribePosMenu(propertyId, onChange) {
+    if (!propertyId || typeof onChange !== 'function') return () => {};
+    const channel = supabase.channel(`pos-menu-live:${propertyId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products', filter: `property_id=eq.${propertyId}` }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pos_menu_categories', filter: `property_id=eq.${propertyId}` }, onChange)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  },
+
+  /**
+   * Manager-only POS visibility toggle. Writes only `pos_active` and keeps the
+   * product enabled so it stays available to the appearance editor.
+   */
+  async setPosMenuItemPosActive({ propertyId, id, active }) {
+    const { error } = await supabase.from('products').update({ pos_active: Boolean(active), pos_enabled: true }).eq('property_id', propertyId).eq('id', id);
+    if (error) throw new Error(error.message);
+    return true;
+  },
+
+  /**
+   * Persist product display order inside a category. Only `pos_sort` is
+   * written, so a reorder cannot overwrite price, stock or tile visuals.
+   */
+  async reorderPosMenuItems(propertyId, ordered = []) {
+    const results = await Promise.all(
+      ordered.map(({ id, sortOrder }) => supabase.from('products').update({ pos_sort: Number(sortOrder) || 0 }).eq('property_id', propertyId).eq('id', id)),
+    );
+    const failed = results.find((result) => result.error);
+    if (failed) throw new Error(failed.error.message);
+    return ordered.length;
   },
 
   async upsertPosMenuItem(item) {
@@ -146,6 +327,44 @@ export const inventoryService = {
     return data;
   },
 
+  async listInventoryUnits() {
+    const { data, error } = await supabase.from('inventory_units').select('code,label,dimension,allows_fraction').order('dimension').order('label');
+    if (error) throw new Error(error.message);
+    return data || [];
+  },
+
+  async listInventoryUnitConversions(propertyId) {
+    let query = supabase.from('inventory_unit_conversions').select('property_id,from_unit,to_unit,factor');
+    if (propertyId) query = query.or(`property_id.is.null,property_id.eq.${propertyId}`);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return data || [];
+  },
+
+  async getCompositeRecipe(propertyId, productId) {
+    const { data, error } = await supabase
+      .from('recipes')
+      .select('*, recipe_ingredients(*, product:products(id,name,unit,base_unit,cost_price))')
+      .eq('property_id', propertyId)
+      .eq('menu_product_id', productId)
+      .eq('active', true)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data || null;
+  },
+
+  async saveCompositeRecipe({ propertyId, productId, isComposite, components = [], notes = null }) {
+    const { data, error } = await supabase.rpc('fn_upsert_composite_product_recipe', {
+      p_property_id: propertyId,
+      p_product_id: productId,
+      p_is_composite: Boolean(isComposite),
+      p_components: components,
+      p_notes: notes || null,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+
   async listRecipes(propertyId) { const { data, error } = await supabase.from('recipes').select('*, recipe_ingredients(*, product:products(id,name,unit))').eq('property_id', propertyId).eq('active', true).order('menu_item_name'); if (error) throw new Error(error.message); return data || []; },
 
   async listInventoryReconciliation(propertyId) { const { data,error }=await supabase.rpc('fn_inventory_reconciliation',{p_property_id:propertyId}); if(error) throw new Error(error.message); return data||[]; },
@@ -184,13 +403,54 @@ export const inventoryService = {
     const { data, error } = await supabase.rpc('fn_approve_inventory_count', { p_count_id: countId });
     if (error) throw new Error(error.message); return data;
   },
-  async postWastage(payload) {
-    const { data, error } = await supabase.rpc('fn_post_wastage', { p_property_id: payload.propertyId, p_product_id: payload.productId, p_quantity: Number(payload.quantity), p_reason: payload.reason, p_location_id: payload.locationId || null, p_expiry_date: payload.expiryDate || null });
-    if (error) throw new Error(error.message); return data;
+  async listWastageRequests(propertyId) {
+    const { data, error } = await supabase.from('inventory_wastage').select('*')
+      .eq('property_id', propertyId).eq('status', 'pending').order('created_at', { ascending: false });
+    // The approval workflow is intentionally migration-gated. Older live schemas
+    // store posted wastage only and have no status/request columns or approval RPCs.
+    if (error?.code === '42703' && /status/i.test(error.message || '')) {
+      return { available: false, requests: [] };
+    }
+    if (error) throw new Error(error.message);
+    return { available: true, requests: data || [] };
   },
+  async postWastage(payload) {
+    const { data, error } = await supabase.rpc('fn_submit_inventory_wastage', {
+      p_property_id: payload.propertyId,
+      p_product_id: payload.productId,
+      p_quantity: Number(payload.quantity),
+      p_reason: payload.reason,
+      p_request_key: payload.requestKey,
+      p_location_id: payload.locationId || null,
+      p_expiry_date: payload.expiryDate || null,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+  async decideWastage(wastageId, decision, reason = null) {
+    const { data, error } = await supabase.rpc('fn_decide_inventory_wastage', {
+      p_wastage_id: wastageId, p_decision: decision, p_decision_reason: reason,
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+  async isProductionReady(propertyId) {
+    const { data, error } = await supabase.rpc('fn_inventory_production_ready', { p_property_id: propertyId });
+    if (error) throw new Error(error.message);
+    return data === true;
+  },
+
   async postProduction(payload) {
-    const { data, error } = await supabase.rpc('fn_post_production', { p_property_id: payload.propertyId, p_recipe_id: payload.recipeId, p_output_product_id: payload.outputProductId, p_quantity: Number(payload.quantity), p_reference: payload.reference || null });
-    if (error) throw new Error(error.message); return data;
+    const { data, error } = await supabase.rpc('fn_post_inventory_production', {
+      p_property_id: payload.propertyId,
+      p_recipe_id: payload.recipeId,
+      p_output_product_id: payload.outputProductId,
+      p_quantity: Number(payload.quantity),
+      p_reference: payload.reference || null,
+      p_request_key: payload.requestKey,
+    });
+    if (error) throw new Error(error.message);
+    return data;
   },
 
   async listSuppliers(propertyId) {
