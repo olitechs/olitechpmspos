@@ -30,7 +30,7 @@ test('POS folio guard locks the room and exact reservation before validating its
   assert.match(migration, /v_status is distinct from 'checked-in'/i);
   assert.match(migration, /v_occupant_count <> 1/i);
   assert.match(migration, /v_occupant_id is distinct from new\.reservation_id/i);
-  assert.match(migration, /Room charge blocked/i);
+  assert.match(migration, /Room charge blocked/i);\n  assert.match(checkIn, /for update[\\s\\S]*?update public\\.rooms/i);
 });
 
 test('the database guard protects every POS folio charge, including split tender allocations', () => {
