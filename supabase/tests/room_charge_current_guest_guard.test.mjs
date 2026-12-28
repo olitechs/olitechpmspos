@@ -23,20 +23,18 @@ test('room-charge guest picker excludes rooms with ambiguous in-house occupancy'
   assert.match(migration, /auth\.uid\(\) is not null/i);
 });
 
-test('POS folio guard locks the room and exact reservation before validating its sole occupant', () => {
+test('POS folio guard locks the reservation before the room and validates its sole occupant', () => {
   assert.match(migration, /create or replace function public\.fn_guard_pos_folio_charge/i);
-  assert.match(migration, /from public\.rooms rm[\s\S]*?for update/i);
-  assert.match(migration, /from public\.reservations r[\s\S]*?for update/i);
+  assert.match(migration, /from public\.reservations r[\s\S]*?for update[\s\S]*?from public\.rooms rm[\s\S]*?for update/i);
   assert.match(migration, /v_status is distinct from 'checked-in'/i);
   assert.match(migration, /v_occupant_count <> 1/i);
   assert.match(migration, /v_occupant_id is distinct from new\.reservation_id/i);
-  assert.match(migration, /Room charge blocked/i);\n  assert.match(checkIn, /for update[\\s\\S]*?update public\\.rooms/i);
+  assert.match(migration, /Room charge blocked/i);
+  assert.match(checkIn, /for update[\s\S]*?update public\.rooms/i);
 });
 
-test('the database guard protects every POS folio charge, including split tender allocations', () => {
+test('the existing database trigger protects every POS folio charge, including split tender allocations', () => {
+  assert.match(priorGuard, /create trigger trg_guard_pos_folio_charge[\s\S]*?execute function public\.fn_guard_pos_folio_charge/i);
   assert.match(migration, /if new\.source <> 'pos' then[\s\S]*?return new/i);
-
-  // The existing trigger installed by the prior hardening migration remains
-  // attached to fn_guard_pos_folio_charge; this migration replaces its body.
   assert.match(migration, /create or replace function public\.fn_guard_pos_folio_charge/i);
 });
