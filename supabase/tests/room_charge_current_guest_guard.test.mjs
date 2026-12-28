@@ -10,6 +10,10 @@ const priorGuard = await readFile(
   new URL('../migrations/20261104180000_phase3_pos_folio_room_planner_hardening.sql', import.meta.url),
   'utf8'
 );
+const checkIn = await readFile(
+  new URL('../migrations/20261104100000_phase2_reservation_concurrency_hardening.sql', import.meta.url),
+  'utf8'
+);
 
 test('room-charge guest picker excludes rooms with ambiguous in-house occupancy', () => {
   assert.match(migration, /create or replace function public\.list_room_charge_stays/i);
