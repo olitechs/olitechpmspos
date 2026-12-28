@@ -6,6 +6,10 @@ const migration = await readFile(
   new URL('../migrations/20261228154000_pos_room_charge_current_guest_guard.sql', import.meta.url),
   'utf8'
 );
+const priorGuard = await readFile(
+  new URL('../migrations/20261104180000_phase3_pos_folio_room_planner_hardening.sql', import.meta.url),
+  'utf8'
+);
 
 test('room-charge guest picker excludes rooms with ambiguous in-house occupancy', () => {
   assert.match(migration, /create or replace function public\.list_room_charge_stays/i);
