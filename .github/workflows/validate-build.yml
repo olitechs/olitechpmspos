@@ -53,6 +53,9 @@ jobs:
       - name: Test navigation and role access
         run: npm run test:architecture
 
+      - name: Test current guest room-charge isolation
+        run: node --test supabase/tests/room_charge_current_guest_guard.test.mjs
+
       - name: Test report and invoice document definitions
         run: node --test src/services/reportDefinitions.test.mjs
 
