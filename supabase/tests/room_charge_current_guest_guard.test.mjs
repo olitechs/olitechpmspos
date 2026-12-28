@@ -35,7 +35,7 @@ test('POS folio guard locks the room and exact reservation before validating its
 
 test('the database guard protects every POS folio charge, including split tender allocations', () => {
   assert.match(migration, /if new\.source <> 'pos' then[\s\S]*?return new/i);
-  assert.match(migration, /before insert or update of property_id, reservation_id, source/i) === false;
+
   // The existing trigger installed by the prior hardening migration remains
   // attached to fn_guard_pos_folio_charge; this migration replaces its body.
   assert.match(migration, /create or replace function public\.fn_guard_pos_folio_charge/i);
