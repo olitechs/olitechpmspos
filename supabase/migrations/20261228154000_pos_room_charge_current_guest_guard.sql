@@ -90,10 +90,6 @@ begin
     raise exception 'The selected guest room is no longer valid for this property.';
   end if;
 
-  if v_property_id is distinct from new.property_id then
-    raise exception 'POS room charge reservation does not belong to this property.';
-  end if;
-
   select count(*), (array_agg(r.id order by r.id))[1]
     into v_occupant_count, v_occupant_id
   from public.reservations r
