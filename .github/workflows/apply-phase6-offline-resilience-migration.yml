@@ -1,0 +1,93 @@
+name: Apply Phase 6 offline resilience migration
+
+# One-off production change: applies exactly one additive migration and verifies it.
+# Requires the typed confirmation APPLY. Uses the existing SUPABASE_DB_URL secret
+# and never prints it. The migration is wrapped in begin/commit, so it applies
+# atomically or not at all.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type APPLY to run this against production"
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FILE: supabase/migrations/20261223090000_phase6_offline_resilience.sql
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require explicit confirmation
+        if: ${{ inputs.confirm != 'APPLY' }}
+        run: |
+          echo "::error::Confirmation input must be exactly APPLY."
+          exit 1
+
+      - name: Show the exact file being applied
+        run: |
+          set -euo pipefail
+          test -f "$FILE"
+          sha256sum "$FILE"
+          echo "--- statements ---"
+          grep -viE '^\s*(--|$)' "$FILE"
+
+      - name: Verify prerequisites and record pre-state (read only)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::Repository secret SUPABASE_DB_URL is not configured."
+            exit 1
+          fi
+          psql --version
+          echo "required dependency functions:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('fn_property_entitlement','is_member_of_property','is_platform_owner','property_role') order by 1;"
+          echo "existing target table:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select coalesce(to_regclass('public.offline_operation_receipts')::text, '(missing)');"
+          echo "existing target functions:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('fn_offline_context','fn_apply_offline_operation') order by 1;"
+
+      - name: Apply migration in its own transaction
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f "$FILE"
+
+      - name: Reload schema cache and verify objects and grants
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -c \
+            "notify pgrst, 'reload schema';"
+          echo "table:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select to_regclass('public.offline_operation_receipts')::text;"
+          echo "functions:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('fn_offline_context','fn_apply_offline_operation') order by 1;"
+          echo "rls enabled/forced:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select relrowsecurity || '/' || relforcerowsecurity from pg_class where oid='public.offline_operation_receipts'::regclass;"
+          echo "policies:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select policyname from pg_policies where schemaname='public' and tablename='offline_operation_receipts' order by 1;"
+          echo "function grants:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select p.oid::regprocedure::text || ' | anon=' || has_function_privilege('anon', p.oid, 'EXECUTE') || ' | authenticated=' || has_function_privilege('authenticated', p.oid, 'EXECUTE') || ' | service_role=' || has_function_privilege('service_role', p.oid, 'EXECUTE') from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('fn_offline_context','fn_apply_offline_operation') order by 1;"
+          echo "receipts rows after apply:"
+          psql "$SUPABASE_DB_URL" -At -v ON_ERROR_STOP=1 -c \
+            "select count(*) from public.offline_operation_receipts;"
