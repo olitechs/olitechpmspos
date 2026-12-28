@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Search, X, ShieldCheck, ChevronLeft, Eraser, Folder } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Search, X, ShieldCheck, ChevronLeft, Eraser, Folder, RefreshCw } from 'lucide-react';
 import { VAT_LABEL, addVat } from '@/lib/posTax';
 import { fromMinor, toMinor } from '@/lib/money';
 import { formatAmount, formatKes } from '@/lib/posMoney';
@@ -16,10 +16,22 @@ import { getPropertySettings } from '@/services/settingsService';
 import { inventoryService } from '@/services/inventoryService';
 import { posPhase3Service } from '@/services/posPhase3Service';
 import { filterPosMenuItems, getPosTileAvailability } from '@/components/pos/stockStatus';
+import { useOffline } from '@/offline/OfflineProvider';
+import { cachePosMenuSnapshot, readCachedPosMenu } from '@/offline/offlineActions';
+
+const formatMenuSyncTime = (iso) => {
+  if (!iso) return 'unknown time';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'unknown time';
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+};
 
 export default function OrderTaking({ table, orderLines, setOrderLines, onSendToKitchen, onBill, onMoveTable, orderNumber: orderNumberProp }) {
   const store = useStore();
   const { user } = useAuth();
+  const offline = useOffline();
+  const scopeId = offline?.scopeId || null;
+  const cache = offline?.cache || null;
   const propertyId = user?.property?.id;
   const propertyName = user?.property?.name || user?.property?.business_name || 'OliTechs PMS + POS';
   const activeStaff = (() => { try { return JSON.parse(sessionStorage.getItem('olitech_active_staff_v2') || 'null'); } catch { return null; } })();
@@ -39,6 +51,9 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
   const [compositeAvailability, setCompositeAvailability] = useState([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [menuError, setMenuError] = useState('');
+  const [menuFromCache, setMenuFromCache] = useState(false);
+  const [menuSyncedAt, setMenuSyncedAt] = useState(null);
+  const menuLoadSeq = useRef(0);
   const [menuSearch, setMenuSearch] = useState('');
   const [modifierTarget, setModifierTarget] = useState(null);
   const [modifierGroups, setModifierGroups] = useState([]);
@@ -47,8 +62,34 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
   const [assignedOrderCenters, setAssignedOrderCenters] = useState(null);
   const [assignedOrderDepartments, setAssignedOrderDepartments] = useState(null);
 
+  const applyMenuSnapshot = (rows = [], categoryRows = [], availabilityRows = [], { fromCache = false, syncedAt = null } = {}) => {
+    const safeRows = Array.isArray(rows) ? rows : [];
+    const safeCategoryRows = Array.isArray(categoryRows) ? categoryRows : [];
+    setCompositeAvailability(Array.isArray(availabilityRows) ? availabilityRows : []);
+    const activeCategories = safeCategoryRows.filter((category) => category.active !== false);
+    const activeCategoryNames = [...new Set(activeCategories.map((category) => category.name).filter(Boolean))];
+    const disabledCategoryNames = new Set(safeCategoryRows.filter((category) => category.active === false).map((category) => category.name).filter(Boolean));
+    // Hide products whose category was disabled in the manager, but keep
+    // products whose category has no catalogue row (legacy data) visible so
+    // the till never goes blank because the catalogue is incomplete.
+    const visibleRows = disabledCategoryNames.size
+      ? safeRows.filter((product) => !disabledCategoryNames.has(product.category || 'General'))
+      : safeRows;
+    if (visibleRows.length) {
+      setMenuItems(visibleRows.map((p) => ({ ...p, id: p.id, productId: p.id, name: p.name, inventory_tracking_mode: p.inventory_tracking_mode || 'direct', price: Number(p.selling_price || 0), category: p.category || 'General', center: p.production_center || 'Kitchen', stock: Number(p.current_stock ?? 0), minimumStock: Number(p.min_stock ?? 0), unit: p.unit || 'pcs' })));
+    } else {
+      setMenuItems([]);
+    }
+    setMenuCategoryStyles(Object.fromEntries(activeCategories.map((category) => [category.name, category])));
+    setMenuCategories(activeCategoryNames.length ? activeCategoryNames : [...new Set(safeRows.map((p) => p.category || 'General'))]);
+    setMenuFromCache(fromCache);
+    setMenuSyncedAt(fromCache ? syncedAt : null);
+  };
   const loadPosMenu = async () => {
     if (!propertyId) { setMenuLoading(false); return; }
+    const requestId = menuLoadSeq.current + 1;
+    menuLoadSeq.current = requestId;
+    const isLatest = () => menuLoadSeq.current === requestId;
     setMenuLoading(true);
     setMenuError('');
     try {
@@ -63,29 +104,38 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
           return [];
         })
       ]);
-      setCompositeAvailability(availabilityRows || []);
-      const activeCategories = categoryRows.filter((category) => category.active !== false);
-      const activeCategoryNames = [...new Set(activeCategories.map((category) => category.name).filter(Boolean))];
-      const disabledCategoryNames = new Set(categoryRows.filter((category) => category.active === false).map((category) => category.name).filter(Boolean));
-      // Hide products whose category was disabled in the manager, but keep
-      // products whose category has no catalogue row (legacy data) visible so
-      // the till never goes blank because the catalogue is incomplete.
-      const visibleRows = disabledCategoryNames.size
-        ? rows.filter((product) => !disabledCategoryNames.has(product.category || 'General'))
-        : rows;
-      if (visibleRows.length) {
-        setMenuItems(visibleRows.map((p) => ({ ...p, id: p.id, productId: p.id, name: p.name, inventory_tracking_mode: p.inventory_tracking_mode || 'direct', price: Number(p.selling_price || 0), category: p.category || 'General', center: p.production_center || 'Kitchen', stock: Number(p.current_stock ?? 0), minimumStock: Number(p.min_stock ?? 0), unit: p.unit || 'pcs' })));
-      } else {
-        setMenuItems([]);
+      if (!isLatest()) return;
+      applyMenuSnapshot(rows, categoryRows, availabilityRows, { fromCache: false });
+      if (scopeId && cache) {
+        try {
+          await cachePosMenuSnapshot({ cache, scopeId, rows, categories: categoryRows, availability: availabilityRows });
+        } catch (cacheError) {
+          console.warn('[POS] menu catalogue could not be cached for offline use', cacheError);
+        }
       }
-      setMenuCategoryStyles(Object.fromEntries(activeCategories.map((category) => [category.name, category])));
-      setMenuCategories(activeCategoryNames.length ? activeCategoryNames : [...new Set(rows.map((p) => p.category || 'General'))]);
     } catch (error) {
-      console.warn('[POS] menu catalogue unavailable', error);
-      setMenuItems([]); setMenuCategories([]);
-      setMenuError('The menu could not be loaded. Check the connection and retry.');
+      if (!isLatest()) return;
+      console.warn('[POS] menu catalogue unavailable; checking offline cache', error);
+      let cachedMenu = null;
+      try {
+        cachedMenu = await readCachedPosMenu({ cache, scopeId });
+      } catch (cacheError) {
+        console.warn('[POS] offline menu cache unavailable', cacheError);
+      }
+      if (!isLatest()) return;
+      if (cachedMenu) {
+        applyMenuSnapshot(cachedMenu.rows, cachedMenu.categories, cachedMenu.availability, { fromCache: true, syncedAt: cachedMenu.syncedAt });
+      } else {
+        setCompositeAvailability([]);
+        setMenuItems([]);
+        setMenuCategories([]);
+        setMenuCategoryStyles({});
+        setMenuFromCache(false);
+        setMenuSyncedAt(null);
+        setMenuError('The menu could not be loaded. Check the connection and retry.');
+      }
     } finally {
-      setMenuLoading(false);
+      if (isLatest()) setMenuLoading(false);
     }
   };
   useEffect(() => {
@@ -120,7 +170,7 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
       window.removeEventListener('olitech:menu-updated', refresh);
       unsubscribe();
     };
-  }, [propertyId]);
+  }, [propertyId, scopeId, cache]);
 
   const commitItem = (item, selected = []) => {
     const modifierTotal = selected.reduce((sum, option) => sum + Number(option.price_delta_minor || 0) / 100, 0);
@@ -414,6 +464,21 @@ export default function OrderTaking({ table, orderLines, setOrderLines, onSendTo
         {missingCenters.length > 0 && (
           <div className="mb-3">
             <PrintWarn message={`No order printer set for ${missingCenters.join(', ')} — configure in Settings`} />
+          </div>
+        )}
+
+        {menuFromCache && !menuLoading && (
+          <div role="status" aria-live="polite" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--warning-soft)] px-3 py-2 text-xs font-semibold text-[var(--warning-text)]">
+            <span>
+              Cached menu · Last synced {formatMenuSyncTime(menuSyncedAt)}. Saved items are available for offline ordering; prices and stock may be out of date, and taking payment still requires a connection.
+            </span>
+            <button
+              type="button"
+              onClick={loadPosMenu}
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] hover:bg-[var(--primary-soft)]"
+            >
+              <RefreshCw size={14} aria-hidden="true" /> Retry live menu
+            </button>
           </div>
         )}
 

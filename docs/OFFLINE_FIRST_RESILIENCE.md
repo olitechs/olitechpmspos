@@ -10,7 +10,7 @@ This document describes the Phase 6 offline-first implementation for the standal
 | Scope isolation | `src/offline/scope.js` | Builds a stable scope key from `userId` + `propertyId`, validates UUIDs, and creates stable operation/job UUIDs. |
 | Operation policy | `src/offline/operationCatalog.js` | Explicit whitelist of offline operations, their module and policy (`draft`, `payment_verification`, `online_only`). No generic "write anything offline" API. |
 | Durable outbox | `src/offline/outbox.js` | Ordered per-scope operations, stable UUID idempotency keys, lease claims, exponential backoff + jitter, conflict/failure records, payment confirmation guard, scope clearing. |
-| Cache | `src/offline/cacheRepository.js` | Property/user-scoped read caches (guest lookup, report snapshots, etc.) with last-synchronized labels. Caches are never treated as authorization. |
+| Cache | `src/offline/cacheRepository.js`, `src/offline/offlineActions.js` | Property/user-scoped read caches (POS menu catalogue, guest lookup, report snapshots, etc.) with last-synchronized labels. Caches are never treated as authorization. |
 | Sync engine | `src/offline/syncEngine.js` | Verifies context before applying, processes due operations in order, classifies authoritative results, surfaces conflicts/permanent failures, retries transient ones, and never lets one failed operation block unrelated operations. |
 | Transport | `src/offline/supabaseTransport.js` | The only offline module that calls Supabase; invokes `fn_offline_context` and `fn_apply_offline_operation`. |
 | Connection monitor | `src/offline/connectionMonitor.js` | Real backend probe state machine: `ONLINE`, `OFFLINE`, `RECONNECTING`, `SYNCING`, `SYNC ERROR`. `navigator.onLine` is only a hint. |
@@ -41,7 +41,7 @@ The global indicator is rendered in `src/components/layout/TopAppNav.jsx` (all w
 
 | Module | Supported offline | Online-only / restricted | Honest UI / server behavior |
 | --- | --- | --- | --- |
-| Point of Sale | POS order draft, table session draft, local LAN printing, queued payment intent for verification | Completing a sale, taking/settling payment, shift close | Drafts are queued with pending/synced/failed/conflict labels. Offline payments stay `unverified`; they are never reported as paid. |
+| Point of Sale | Cached POS menu catalogue (products, categories, composite availability) from the last successful online load; POS order draft, table session draft, local LAN printing, queued payment intent for verification | Completing a sale, taking/settling payment, shift close | Cached menu is display-only and labelled `Cached menu · Last synced …`; staff can take order drafts offline, while payment/settlement remains online-only. Drafts are queued with pending/synced/failed/conflict labels. Offline payments stay `unverified`; they are never reported as paid. |
 | Kitchen Display | View last cached queue; record prep status draft | Final ticket void / authoritative sale effects | Cached queue is labelled last synchronized; status updates reconcile via outbox. |
 | Housekeeping | Room status update draft, task notes | — | Queued updates show pending/synced/failed/conflict labels. |
 | Reservations | Reservation draft, guest lookup from permitted cache | Room allocation, date/rate/status change, check-in/check-out | Allocation conflicts are surfaced; no silent last-write-wins or conflicting room allocation offline. |
@@ -50,6 +50,8 @@ The global indicator is rendered in `src/components/layout/TopAppNav.jsx` (all w
 | Folio | Operational draft notes | Posting charges or payments | No financial folio posting is queued offline. |
 | Reports | Last synchronized cached report view / snapshot | Fresh report generation | Reports display a "Last synchronized …" label and never pretend cached data is live. |
 | Printers / KDS printing | Durable local print queue, LAN printer dispatch via local agent during internet outage, automatic retry when printer reachable | — | Every job is journaled before transmission; `failed`/`uncertain` states are explicit; uncertain jobs require controlled confirmation/reprint. |
+
+The cashier POS menu (`OrderTaking`) caches the last successful online snapshot of products, categories and composite availability in the property/user-scoped IndexedDB cache. If the live load fails (offline or backend unreachable), the grid falls back to that snapshot with a `Cached menu · Last synced …` banner and a retry button instead of blanking the menu. Cached prices/stock are display-only and taking payment still requires a connection. A device that has never loaded the menu online still shows the retry error because there is nothing safe to display.
 
 ## 4. Outbox and sync semantics
 

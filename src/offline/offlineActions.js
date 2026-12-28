@@ -4,6 +4,52 @@
 
 import { getOperationDefinition, OPERATION_POLICIES } from './operationCatalog.js';
 
+export const POS_MENU_CACHE_BUCKET = 'pos-menu';
+export const POS_MENU_CACHE_KEY = 'catalogue';
+
+// The POS menu snapshot is a display-only view of the last successful online
+// load. It is scoped to the signed-in user + property and labelled with its
+// synchronization time wherever it is shown.
+export async function cachePosMenuSnapshot({
+  cache,
+  scopeId,
+  rows = [],
+  categories = [],
+  availability = [],
+  now = () => Date.now(),
+} = {}) {
+  if (!cache) throw new Error('POS menu cache requires a cache repository.');
+  if (!scopeId) throw new Error('POS menu cache requires an authenticated scope.');
+  const at = now();
+  const snapshot = {
+    rows: Array.isArray(rows) ? rows : [],
+    categories: Array.isArray(categories) ? categories : [],
+    availability: Array.isArray(availability) ? availability : [],
+    permittedCache: true,
+  };
+  await cache.set(scopeId, POS_MENU_CACHE_BUCKET, POS_MENU_CACHE_KEY, snapshot, { syncedAt: at });
+  return {
+    syncedAt: new Date(at).toISOString(),
+    productCount: snapshot.rows.length,
+    categoryCount: snapshot.categories.length,
+  };
+}
+
+export async function readCachedPosMenu({ cache, scopeId } = {}) {
+  if (!cache || !scopeId) return null;
+  const record = await cache.get(scopeId, POS_MENU_CACHE_BUCKET, POS_MENU_CACHE_KEY);
+  if (!record || record.scopeId !== scopeId || !record.data) return null;
+  const data = record.data;
+  return {
+    rows: Array.isArray(data.rows) ? data.rows : [],
+    categories: Array.isArray(data.categories) ? data.categories : [],
+    availability: Array.isArray(data.availability) ? data.availability : [],
+    syncedAt: record.syncedAt || null,
+    cacheOnly: true,
+    authority: 'display-only',
+  };
+}
+
 export function buildOfflineScopeContext({ user, scopeId, outbox, cache, now = () => Date.now() } = {}) {
   if (!scopeId) throw new Error('An authenticated property scope is required.');
   const propertyId = user?.property?.id || null;
@@ -60,6 +106,12 @@ export function buildOfflineScopeContext({ user, scopeId, outbox, cache, now = (
       const at = now();
       await cache.set(scopeId, 'reports', reportKey, data, { syncedAt: at });
       return { syncedAt: new Date(at).toISOString(), label: 'Last synchronized' };
+    },
+    async cachePosMenu({ rows, categories, availability } = {}) {
+      return cachePosMenuSnapshot({ cache, scopeId, rows, categories, availability, now });
+    },
+    async getCachedPosMenu() {
+      return readCachedPosMenu({ cache, scopeId });
     },
     getOperationPolicies() { return OPERATION_POLICIES; },
   };

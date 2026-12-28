@@ -8,7 +8,7 @@ import { createCacheRepository } from './cacheRepository.js';
 import { createSyncEngine } from './syncEngine.js';
 import { createConnectionMonitor, CONNECTION_STATES } from './connectionMonitor.js';
 import { createModuleRefreshManager, DEFAULT_MODULE_INTERVALS } from './refreshManager.js';
-import { buildOfflineScopeContext } from './offlineActions.js';
+import { buildOfflineScopeContext, cachePosMenuSnapshot, readCachedPosMenu } from './offlineActions.js';
 
 const SCOPE_A = createScopeId({ userId: 'user-a', propertyId: 'property-a' });
 const SCOPE_B = createScopeId({ userId: 'user-b', propertyId: 'property-b' });
@@ -573,4 +573,70 @@ test('16. retry controls re-queue failed operations; permanent failures stay sur
   stored = await outbox.getOperation(SCOPE_A, op.id);
   assert.equal(stored.status, OUTBOX_STATUSES.SYNCED);
   assert.equal(calls.apply.length, 2);
+});
+
+test('17. POS menu cache is scoped, display-only, timestamped and survives reload', async () => {
+  const { adapter, db } = setup();
+  const rows = [{ id: 'p1', name: 'Ugali', selling_price: 100, category: 'Food' }];
+  const categories = [{ id: 'c1', name: 'Food', active: true, tile_color: 'var(--primary)' }];
+  const availability = [{ menu_product_id: 'p1', max_sellable_qty: 4 }];
+  const cache = createCacheRepository({ db });
+  const saved = await cachePosMenuSnapshot({
+    cache,
+    scopeId: SCOPE_A,
+    rows,
+    categories,
+    availability,
+    now: () => 700_000,
+  });
+  assert.equal(saved.syncedAt, new Date(700_000).toISOString());
+  assert.equal(saved.productCount, 1);
+  assert.equal(saved.categoryCount, 1);
+
+  // Simulate a browser refresh by reading through new repositories over the same storage.
+  const db2 = createOfflineDatabase(adapter);
+  const cache2 = createCacheRepository({ db: db2 });
+  const cached = await readCachedPosMenu({ cache: cache2, scopeId: SCOPE_A });
+  assert.equal(cached.cacheOnly, true);
+  assert.equal(cached.authority, 'display-only');
+  assert.equal(cached.syncedAt, new Date(700_000).toISOString());
+  assert.deepEqual(cached.rows, rows);
+  assert.deepEqual(cached.categories, categories);
+  assert.deepEqual(cached.availability, availability);
+
+  // A different user or property scope can never read the cached menu.
+  assert.equal(await readCachedPosMenu({ cache: cache2, scopeId: SCOPE_B }), null);
+  assert.equal(
+    await readCachedPosMenu({ cache: cache2, scopeId: createScopeId({ userId: 'user-a', propertyId: 'property-b' }) }),
+    null,
+  );
+
+  // The workflow context helper writes the same scoped bucket and timestamp.
+  const context = buildOfflineScopeContext({
+    user: { property: { id: 'property-a' } },
+    scopeId: SCOPE_A,
+    outbox: createOutboxRepository({ db }),
+    cache: createCacheRepository({ db }),
+    now: () => 800_000,
+  });
+  const latest = await context.cachePosMenu({ rows: [{ id: 'p2', name: 'Chapati' }], categories: [], availability: [] });
+  assert.equal(latest.syncedAt, new Date(800_000).toISOString());
+  assert.equal((await context.getCachedPosMenu()).rows[0].id, 'p2');
+  assert.equal((await context.getCachedPosMenu()).authority, 'display-only');
+});
+
+test('18. POS order taking falls back to the cached scoped menu offline and labels last sync', async () => {
+  const orderTaking = await readFile(new URL('../components/pos/OrderTaking.jsx', import.meta.url), 'utf8');
+  const docs = await readFile(new URL('../../docs/OFFLINE_FIRST_RESILIENCE.md', import.meta.url), 'utf8');
+  assert.match(orderTaking, /useOffline\(\)/);
+  assert.match(orderTaking, /cachePosMenuSnapshot/);
+  assert.match(orderTaking, /readCachedPosMenu/);
+  assert.match(orderTaking, /Cached menu · Last synced/);
+  assert.match(orderTaking, /taking payment still requires a connection/);
+  assert.match(orderTaking, /Retry live menu/);
+  // The cached fallback is used after a live load failure and before the blank error state.
+  const cacheIndex = orderTaking.indexOf('readCachedPosMenu({ cache, scopeId })');
+  const errorIndex = orderTaking.indexOf("setMenuError('The menu could not be loaded. Check the connection and retry.')");
+  assert.ok(cacheIndex > 0 && errorIndex > cacheIndex);
+  assert.match(docs, /POS menu catalogue/);
 });
