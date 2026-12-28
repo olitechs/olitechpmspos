@@ -230,6 +230,10 @@ export default function BillPayment({
       setError('Select the guest/room to charge.');
       return;
     }
+    if (paymentMethod === 'room' && !room) {
+      setError('The selected guest is no longer eligible for a room charge. Refresh the guest list and select the current checked-in guest.');
+      return;
+    }
     if (
       paymentMethod === 'room' &&
       room &&
@@ -897,6 +901,11 @@ export default function BillPayment({
                       </option>
                     ))}
                   </select>
+                  {activeStays.length === 0 && (
+                    <p className="mt-2 text-xs text-[var(--text-muted)]">
+                      No eligible checked-in guest found. Confirm the room has exactly one checked-in reservation in Front Office.
+                    </p>
+                  )}
                 </div>
               )}
             </section>
