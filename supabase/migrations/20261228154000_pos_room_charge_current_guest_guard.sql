@@ -58,21 +58,28 @@ begin
     raise exception 'Select the current checked-in guest before charging a room.';
   end if;
 
-  -- Resolve the room first, then lock it. Charges for the same room serialize
-  -- so two POS terminals cannot concurrently validate different occupants.
-  select r.room_id, r.property_id
-    into v_room_id, v_property_id
+  -- Lock the reservation first, then the room. This matches the established
+  -- check-in/checkout lock order (reservation -> room) and avoids lock inversion.
+  select r.status::text, r.property_id, r.room_id
+    into v_status, v_property_id, v_room_id
   from public.reservations r
-  where r.id = new.reservation_id;
+  where r.id = new.reservation_id
+  for update;
 
   if v_property_id is null or v_property_id is distinct from new.property_id then
     raise exception 'POS room charge reservation does not belong to this property.';
+  end if;
+
+  if v_status is distinct from 'checked-in' then
+    raise exception 'Room charge rejected: the selected guest is no longer checked in.';
   end if;
 
   if v_room_id is null then
     raise exception 'The selected guest has no room assigned. Room charge is unavailable.';
   end if;
 
+  -- Serialize charges and occupancy changes for this room before checking
+  -- whether this reservation is the sole checked-in occupant.
   select rm.property_id
     into v_room_property_id
   from public.rooms rm
@@ -81,18 +88,6 @@ begin
 
   if v_room_property_id is null or v_room_property_id is distinct from new.property_id then
     raise exception 'The selected guest room is no longer valid for this property.';
-  end if;
-
-  -- Re-read and lock the exact stay after taking the room lock. This serializes
-  -- against checkout/status changes on the selected reservation.
-  select r.status::text, r.property_id, r.room_id
-    into v_status, v_property_id, v_room_id
-  from public.reservations r
-  where r.id = new.reservation_id
-  for update;
-
-  if v_status is distinct from 'checked-in' then
-    raise exception 'Room charge rejected: the selected guest is no longer checked in.';
   end if;
 
   if v_property_id is distinct from new.property_id then
